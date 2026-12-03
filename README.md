@@ -7,16 +7,20 @@ A static quiz site that works on phones and desktops. It has no build step and n
 | File | What it is |
 |---|---|
 | `index.html` | The app: layout, styles and logic |
+| `banks.json` | The list of quiz types and their question banks |
 | `questions.json` | The first IT question bank |
 | `banking.json` | The first Banking question bank, same format |
+| `banks/` | Question banks added from the site |
+| `publish.js` | Adding a question bank from the site: the GitHub commit |
 | `sync.js` | Optional cross-device sync: encryption, merging and the GitHub gist calls |
 | `sync.json` | Created during sync setup: your GitHub token and the gist id, encrypted with your passphrase |
-| `tests/` | Tests for `sync.js` (`node --test`) |
+| `tests/` | Tests for `sync.js` and `publish.js` (`node --test`) |
 
 ## Features
 
 - The start screen lets you choose a quiz type: **IT** or **Banking**. Each card shows how many of its questions you have completed, and your most recent unfinished quiz can be resumed from there. A type with no question bank shows "Coming soon".
-- Each quiz type can have **several question banks** (see below). A type with 2 or more banks opens a list of its banks. Each bank shows its own completed count, accuracy, and any unfinished quiz. Tap a bank to switch to it, and use **‹ IT question banks** (or the phone's back button) to switch to another.
+- **Add a question bank from the site:** pick a JSON file, choose IT or Banking and a name, and tap **Add**. The site saves it to this repository, and every device sees it a minute or two later (see below).
+- Each quiz type can have **several question banks**. A type with 2 or more banks opens a list of its banks. Each bank shows its own completed count, accuracy, and any unfinished quiz. Tap a bank to switch to it, and use **‹ IT question banks** (or the phone's back button) to switch to another.
 - During a quiz, the bar under the question number shows how many you have completed out of the total (for example `4 / 25 completed`).
 - Tap an option to see right or wrong straight away. A wrong pick turns red, the correct option turns green, and the explanation appears below.
 - Filter by topic and difficulty. Choose 10, 25, 50, 100 or all questions, with an optional shuffle.
@@ -59,35 +63,59 @@ To change the questions in a bank, replace its file (for example `questions.json
 
 ## Adding question banks
 
-Each quiz type can hold as many question banks as you like, for example IT Set 1, IT Set 2 and IT Set 3.
+Each quiz type can hold as many question banks as you like, for example IT Set 1, IT Set 2 and IT Set 3. Once a type has 2 or more, it opens a list of its banks, each with its own progress.
 
-1. Put the new questions file next to `index.html`, for example `it-set-2.json`, in the same format as above.
-2. In `index.html`, find `CATEGORIES` near the top of the script and add a line for the file under its quiz type:
-   ```js
-   const CATEGORIES = [
-     { name: 'IT', icon: '💻', banks: [
-       { name: 'Set 1', file: 'questions.json' },
-       { name: 'Set 2', file: 'it-set-2.json' },
-     ] },
-     { name: 'Banking', icon: '🏦', banks: [
-       { name: 'Set 1', file: 'banking.json' },
-       { name: 'Set 2', file: 'banking-set-2.json' },
-     ] },
-   ];
+### From the site (easiest)
+
+1. Tap **+ Add a question bank**. It is on the start screen, under a quiz type's list of banks, and at the bottom of every bank's menu.
+2. Pick the JSON file from your phone or computer. The site checks it and shows how many questions it found.
+3. Choose the quiz type, check the bank name, and tap **Add to IT** (or **Add to Banking**).
+
+The site commits the file to `banks/` and adds it to `banks.json`, both in one commit to the `main` branch. The bank opens straight away on that device. Other devices see it in a minute or two, once GitHub Pages has published the commit. If something else was committed in the meantime, the site adds the bank on top of it, so nothing is overwritten.
+
+**The first time on each device**, the site asks for a GitHub token that is allowed to change this repository:
+
+1. Tap **Create the token**. GitHub opens with the name, the `tinyshelf` owner, no expiry and **Contents: Read and write** already filled in.
+2. Under **Repository access**, choose **Only select repositories** and pick **mcq**. GitHub cannot fill this in for you.
+3. Click **Generate token**, copy it, paste it into the site and tap **Add**. If `tinyshelf` requires approval for tokens, approve it in the organization's settings first.
+
+About the token:
+
+- It is kept only on the device where you paste it, and is never published or synced. With **Remember on this device** off, it is forgotten when the tab closes. Use that on shared computers.
+- It can change files in this repository only, and nothing else on your account. Anyone holding it could change the site, so treat it like a password. **Forget the GitHub token on this device** on the upload screen removes it. To cancel it everywhere, delete it at https://github.com/settings/personal-access-tokens.
+- The commits are written as `tinyshelf <tinyshelf@users.noreply.github.com>`, like the rest of this repository, not as your GitHub account. To change this, edit `COMMIT_AS` near the top of the script in `index.html`. The repository and branch the site writes to are set in `SITE_REPO` next to it.
+
+**Just trying a file:** on the same screen, **Practise here without adding** opens the file on that device only. Nothing is saved to GitHub, and it is gone when the page reloads.
+
+### By hand
+
+1. Put the questions file in the repository, for example `banks/it-set-2.json`, in the same format as above.
+2. Add it to `banks.json` under its quiz type:
+   ```json
+   {
+     "categories": [
+       { "name": "IT", "icon": "💻", "banks": [
+         { "name": "Set 1", "file": "questions.json" },
+         { "name": "Set 2", "file": "banks/it-set-2.json" }
+       ] },
+       { "name": "Banking", "icon": "🏦", "banks": [
+         { "file": "banking.json" }
+       ] }
+     ]
+   }
    ```
-   `name` is what the bank is called on the site. Leave it out to use the `title` from the file instead. To add a new quiz type, add a block of your own with a name, an emoji and its banks.
-3. Commit and redeploy. The quiz type now opens a list of its banks, each with its own progress.
+   `name` is what the bank is called on the site. Leave it out to use the `title` from the file instead. To add a new quiz type, add a block of your own with a name, an emoji and its banks. A type with no banks shows "Coming soon".
+3. Commit to `main`. The site updates in a minute or two.
 
-Things to know:
+### Things to know
 
 - Progress is saved per question, using its `id` plus its text. A question that appears in two banks with the same id and text counts as completed in both.
 - Keep a bank's file name unchanged once you start using it. Its unfinished quiz is saved under that name, so renaming the file loses only that unfinished quiz. Answers and completed counts are kept.
 - A file that is missing or broken shows "Could not load" on its own card. The other banks keep working.
+- To remove a bank, delete its line from `banks.json` (and its file, if you like).
 - **Reset progress** clears progress and unfinished quizzes in every bank.
 
 **Open one file directly:** `https://your-site/?data=banking.json` skips the start screen and opens that file's menu.
-
-**Try a file without redeploying:** on the home screen, tap **Open another JSON file** and pick a JSON file from your device. This only lasts until the page is reloaded.
 
 ## Testing locally
 
@@ -146,7 +174,7 @@ Tap **Unlock sync**, type the passphrase, and tap **Unlock**.
 ### Option B: GitHub Pages (from the browser, no Git commands)
 
 1. Sign in at https://github.com and click **New repository**. Name it, for example, `mcq-quiz`. Choose **Public**, since free GitHub Pages needs a public repository. Click **Create repository**.
-2. On the new repository page, click **uploading an existing file**. Drag in `index.html` and `questions.json` (and this README if you want it). Click **Commit changes**.
+2. On the new repository page, click **uploading an existing file**. Drag in all the site files: `index.html`, `banks.json`, `questions.json`, `banking.json`, `sync.js` and `publish.js` (and this README if you want it). Click **Commit changes**.
 3. Go to **Settings → Pages**. Under **Build and deployment**, set Source to **Deploy from a branch**, Branch to **main**, folder **/ (root)**, then click **Save**.
 4. Wait 1–2 minutes and refresh the page. The URL appears at the top: `https://<your-username>.github.io/mcq-quiz/`
 

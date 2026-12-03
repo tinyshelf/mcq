@@ -88,6 +88,7 @@
   .resume > div { flex: 1; min-width: 0; }
   .resume .btn { flex: none; padding: 10px 16px; }
 
+  .notice { border-color: var(--ok); background: var(--ok-soft); font-size: .92rem; }
   .footer { margin-top: 24px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; }
   .back-link { margin-left: -6px; }
 
@@ -201,27 +202,27 @@
 <main id="app"><div class="spinner"></div><p class="center muted">Loading questions…</p></main>
 <input type="file" id="file-input" accept=".json,application/json" hidden>
 <script src="sync.js"></script>
+<script src="publish.js"></script>
 <script>
 (() => {
   'use strict';
 
-  // Quiz types on the start screen, each with one or more question banks (see README.md).
-  // To add a bank, put its JSON file next to index.html and add a line to `banks`.
-  // `name` is optional: without it the bank shows the "title" from its file.
-  // Keep a bank's `file` unchanged once you use it: its unfinished quiz is saved under that name.
-  const CATEGORIES = [
-    { name: 'IT', icon: '💻', banks: [
-      { file: 'questions.json' },
-    ] },
-    { name: 'Banking', icon: '🏦', banks: [
-      { file: 'banking.json' },
-    ] },
-  ];
-  for (const c of CATEGORIES) {
-    c.banks = (c.banks || (c.file ? [{ file: c.file }] : [])).filter((e) => e && e.file);
-    for (const e of c.banks) e.cat = c;
+  // Quiz types and their question banks are listed in banks.json (see README.md). The page can add banks itself:
+  // "Add a question bank" commits the file and the updated banks.json to this repository and branch.
+  const SITE_REPO = { owner: 'tinyshelf', repo: 'mcq', branch: 'main' };
+  // Name and email written on those commits, so they do not show the token owner's GitHub account.
+  const COMMIT_AS = { name: 'tinyshelf', email: 'tinyshelf@users.noreply.github.com' };
+  let CATEGORIES = []; // {name, icon, banks: [{file, name, cat, bank once loaded, error if it failed}]}
+  let BANKS = [];
+  function setCategories(list) {
+    CATEGORIES = (Array.isArray(list) ? list : []).filter((c) => c && typeof c === 'object' && str(c.name)).map((c) => {
+      const cat = { name: str(c.name), icon: str(c.icon) || '📚' };
+      cat.banks = (Array.isArray(c.banks) ? c.banks : []).filter((e) => e && str(e.file))
+        .map((e) => ({ file: str(e.file), name: str(e.name), cat }));
+      return cat;
+    });
+    BANKS = CATEGORIES.flatMap((c) => c.banks);
   }
-  const BANKS = CATEGORIES.flatMap((c) => c.banks); // {file, name, cat, bank once loaded, error if it failed}
   // ?data=other.json opens that file directly, without the start screen.
   const DATA_PARAM = new URLSearchParams(location.search).get('data');
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -342,7 +343,7 @@
     return hit ? hit.label : null;
   }
 
-  // id: where the bank's unfinished quiz is saved. name: label from CATEGORIES, if any.
+  // id: where the bank's unfinished quiz is saved. name: its name from banks.json, if any.
   function makeBank(raw, source, id = source, name = '') {
     const { questions, skipped } = normalize(raw);
     if (!questions.length) throw new Error('No valid questions found in ' + source + '. Check the JSON format described in README.md.');
@@ -363,10 +364,13 @@
     };
   }
 
+  let notice = null; // {id: bank id, text}: shown on that bank's menu, e.g. after adding it
+
   function openBank(b) {
     bank = b;
     document.title = b.label;
     quiz = loadSavedQuiz();
+    if (notice && notice.id !== b.id) notice = null;
   }
 
   async function fetchBank(file, name) {
@@ -390,21 +394,57 @@
       }
       return;
     }
-    // A file that fails to load shows its error on its own card; the other banks still work.
-    await Promise.all(BANKS.map((e) =>
-      fetchBank(e.file, e.name).then((b) => { e.bank = b; }, (err) => { e.error = err; })));
+    try {
+      const res = await fetch('banks.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' while loading "banks.json"');
+      setCategories((await res.json()).categories);
+    } catch (err) {
+      renderError(err, 'banks.json');
+      return;
+    }
+    await loadBanks(BANKS);
     adoptOldQuiz(BANKS.map((e) => e.bank).filter(Boolean));
     await syncReady;
     renderPick();
     runSync();
   }
 
+  // A file that fails to load shows its error on its own card; the other banks still work.
+  const loadBanks = (entries) => Promise.all(entries.map((e) =>
+    fetchBank(e.file, e.name).then((b) => { e.bank = b; e.error = null; }, (err) => { e.error = err; })));
+
+  // banks.json changed (a bank was added): keep the banks already loaded, load the rest.
+  function applyManifest(list) {
+    const old = new Map(BANKS.map((e) => [e.file, e]));
+    setCategories(list);
+    if (cat) cat = CATEGORIES.find((c) => c.name === cat.name) || null;
+    const fresh = [];
+    for (const e of BANKS) {
+      const o = old.get(e.file);
+      if (o && o.bank && o.name === e.name) e.bank = o.bank; else fresh.push(e);
+    }
+    return fresh;
+  }
+
+  // "Add a question bank": pick a JSON file from this device, then add it to the site or just practise it here.
+  let upload = null; // {fileName, text, bank, error, catName, name}
+  const pickFile = () => fileInput.click();
   fileInput.addEventListener('change', () => {
     const file = fileInput.files && fileInput.files[0];
     fileInput.value = '';
     if (!file) return;
-    file.text().then((t) => { openBank(makeBank(JSON.parse(t), file.name, 'upload:' + file.name)); enterScreen(homeLevel()); renderHome(); })
-      .catch((err) => renderError(err, file.name));
+    file.text().then((text) => {
+      let b = null, error = null, name = '';
+      try {
+        const raw = JSON.parse(text);
+        b = makeBank(raw, file.name, 'upload:' + file.name);
+        name = str(raw && raw.title) || file.name.replace(/\.json$/i, '');
+      } catch (err) { error = err; }
+      const catName = (cat && cat.name) || (upload && upload.catName) || (CATEGORIES[0] || {}).name || '';
+      upload = { fileName: file.name, text, bank: b, error, catName, name };
+      if (view !== 'upload') enterScreen(depth + 1);
+      renderUpload();
+    }, (err) => renderError(err, file.name));
   });
 
   // ---------- session ----------
@@ -466,6 +506,7 @@
   }
 
   function startQuiz(list, label) {
+    notice = null;
     const qs = prefs.shuffle ? shuffle(list.slice()) : list.slice();
     quiz = { keys: qs.map((q) => q.key), answers: {}, pos: 0, label };
     saveQuiz();
@@ -538,10 +579,16 @@
   const goPick = () => goBack(0, renderPick);
   window.addEventListener('popstate', (e) => {
     depth = (e.state && e.state.mcq) || 0;
-    if (!DATA_PARAM && depth === 0) renderPick();
+    if (DATA_PARAM) { if (bank) renderHome(); return; }
+    if (depth === 0) renderPick();
     else if (depth < homeLevel()) renderBanks();
     else if (bank) renderHome();
+    else if (multiBank(cat)) renderBanks();
+    else renderPick();
   });
+
+  // Opens the menu of `bank`, stepping back through history if the screen we are on is deeper than it.
+  function showBankHome() { if (depth > homeLevel()) goHome(); else { enterScreen(homeLevel()); renderHome(); } }
 
   function openCat(c) {
     cat = c;
@@ -578,9 +625,9 @@
       h('div', { class: 'card small' },
         isFile
           ? 'You opened index.html directly from disk. Browsers block loading the JSON that way. Use the deployed site, run a local server (see README.md), or pick the JSON file below.'
-          : 'Check that questions.json sits next to index.html and is valid JSON (paste it into jsonlint.com to find errors). You can also pick a JSON file from this device.'),
+          : 'Check that ' + source + ' sits next to index.html and is valid JSON (paste it into jsonlint.com to find errors). You can also pick a JSON file from this device.'),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', onclick: () => fileInput.click() }, 'Choose JSON file'),
+        h('button', { class: 'btn', onclick: pickFile }, 'Choose JSON file'),
         !isFile && h('button', { class: 'btn ghost', onclick: () => location.reload() }, 'Retry'))
     ));
   }
@@ -624,7 +671,8 @@
               h('span', { class: 'small muted' }, done + ' / ' + total + ' completed'),
               failed > 0 && h('span', { class: 'small', style: 'color:var(--bad)' }, failed + ' could not load'),
             ]);
-      }))
+      })),
+      h('div', { class: 'footer small' }, h('button', { class: 'link-btn', onclick: () => { cat = null; pickFile(); } }, '+ Add a question bank'))
     ), keepScroll);
   }
 
@@ -655,7 +703,8 @@
           progressBar(p.done, p.total),
           h('span', { class: 'small muted' }, p.done + ' / ' + p.total + ' completed' + (answers ? ' · ' + pct(p.right, answers) + '% accuracy' : '')),
           q && h('span', { class: 'tag' }, 'Quiz in progress · ' + answeredIn(q) + ' of ' + q.keys.length));
-      }))
+      })),
+      h('div', { class: 'footer small' }, h('button', { class: 'link-btn', onclick: pickFile }, '+ Add a question bank to ' + cat.name))
     ), keepScroll);
   }
 
@@ -689,6 +738,7 @@
 
     show(h('div', {},
       backLink(),
+      notice && notice.id === bank.id && h('div', { class: 'card notice', role: 'status' }, notice.text),
       h('h1', {}, bank.label),
       h('p', { class: 'sub' },
         bank.subtitle ? bank.subtitle + ' · ' : '',
@@ -754,7 +804,7 @@
 
       h('div', { class: 'footer small' },
         h('span', { class: 'muted' }, 'Source: ' + bank.source),
-        h('button', { class: 'link-btn', onclick: () => fileInput.click() }, 'Open another JSON file'),
+        h('button', { class: 'link-btn', onclick: pickFile }, '+ Add a question bank'),
         h('button', {
           class: 'link-btn', style: 'color:var(--bad)',
           onclick: () => {
@@ -911,6 +961,130 @@
       })),
       chosen == null && h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Skipped'),
       q.explanation && h('div', { class: 'fb-expl' }, h('b', {}, 'Explanation: '), q.explanation));
+  }
+
+  // ---------- adding a question bank to the site (logic in publish.js) ----------
+  // The token that may change this repository stays on this device: localStorage when "remember" is on,
+  // otherwise sessionStorage (gone when the tab closes). It is never published.
+  const PUB_KEY = 'mcq.publish.token';
+  const pubToken = {
+    get() { for (const s of ['localStorage', 'sessionStorage']) { try { const v = window[s].getItem(PUB_KEY); if (v) return v; } catch { /* ignore */ } } return ''; },
+    set(token, remember) { this.clear(); try { (remember ? localStorage : sessionStorage).setItem(PUB_KEY, token); } catch { /* ignore */ } },
+    clear() { for (const s of ['localStorage', 'sessionStorage']) { try { window[s].removeItem(PUB_KEY); } catch { /* ignore */ } } },
+  };
+  const canPublish = () => !DATA_PARAM && !!window.MCQPublish && CATEGORIES.length > 0;
+  const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
+    name: 'MCQ site: add question banks',
+    description: 'Lets the quiz site add question bank files to ' + SITE_REPO.owner + '/' + SITE_REPO.repo,
+    target_name: SITE_REPO.owner,
+    expires_in: 'none',
+    contents: 'write',
+  });
+
+  async function publishUpload(btn, tokenInput, remember, errLine) {
+    const u = upload;
+    const label = btn.textContent;
+    const fail = (msg) => { btn.disabled = false; btn.textContent = label; errLine.textContent = msg; };
+    const name = str(u.name);
+    if (!name) return fail('Give the bank a name.');
+    const token = tokenInput ? tokenInput.value.trim() : pubToken.get();
+    if (!token) return fail('Paste the GitHub token first.');
+    btn.disabled = true;
+    btn.textContent = 'Adding…';
+    errLine.textContent = '';
+    let r;
+    try {
+      r = await MCQPublish.client(token, SITE_REPO, COMMIT_AS).publish({ catName: u.catName, bankName: name, text: u.text });
+    } catch (err) {
+      if (err.code === 'auth') pubToken.clear();
+      if (err.code === 'auth' && !tokenInput) { renderUpload(true); app.querySelector('.msg-err').textContent = err.message; return; } // ask for a new token
+      return fail(err.message);
+    }
+    if (tokenInput) pubToken.set(token, remember.checked);
+    // Shown here straight away. Other devices get it once GitHub Pages has published the commit.
+    const fresh = applyManifest(r.manifest.categories);
+    const entry = BANKS.find((e) => e.file === r.path);
+    entry.bank = makeBank(JSON.parse(u.text), r.path, r.path, name);
+    loadBanks(fresh.filter((e) => e !== entry)).then(() => { if (view === 'pick') renderPick(true); else if (view === 'banks') renderBanks(true); });
+    upload = null;
+    cat = entry.cat;
+    openBank(entry.bank);
+    notice = { id: entry.bank.id, text: 'Added to ' + cat.name + '. Other devices will see it in a minute or two, once the site has updated.' };
+    showBankHome();
+  }
+
+  function renderUpload(keepScroll) {
+    view = 'upload';
+    const u = upload;
+    const b = u.bank;
+    const errLine = h('p', { class: 'msg-err', role: 'alert' });
+    const head = h('div', { class: 'qhead' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => history.back() }, '✕'),
+      h('div', { class: 'qcount' }, 'Add a question bank'));
+
+    if (!b) {
+      show(h('div', {}, head,
+        h('div', { class: 'card' },
+          h('div', { class: 'section-title' }, 'Could not read ' + u.fileName),
+          h('pre', { class: 'err' }, String(u.error && u.error.message ? u.error.message : u.error)),
+          h('p', { class: 'small muted' }, 'The file must be valid JSON in the format described in README.md, with at least one question that has options and an answer.'),
+          h('button', { class: 'btn', style: 'width:100%', onclick: pickFile }, 'Choose another file'))
+      ), keepScroll);
+      return;
+    }
+
+    let publishCard = null;
+    if (canPublish()) {
+      const token = pubToken.get();
+      const tokenInput = !token && h('input', { class: 'input', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'github_pat_…' });
+      const remember = !token && h('input', { type: 'checkbox', class: 'switch', checked: true });
+      const btn = h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: () => publishUpload(btn, tokenInput, remember, errLine) },
+        'Add to ' + u.catName);
+      publishCard = h('div', { class: 'card' },
+        h('div', { class: 'section-title' }, 'Add it to the site'),
+        h('p', { class: 'small', style: 'margin:0' },
+          'Saves the file to the ' + SITE_REPO.owner + '/' + SITE_REPO.repo + ' repository on GitHub, so it appears on every device in a minute or two.'),
+        !token && [
+          h('ol', { class: 'steps small' },
+            h('li', {}, 'This needs a GitHub token that can change this repository, once per device. ',
+              h('a', { href: TOKEN_URL, target: '_blank', rel: 'noopener' }, 'Create the token'),
+              ': under Repository access choose “Only select repositories” and pick ' + SITE_REPO.repo +
+              '. The rest is filled in (Contents: Read and write). Click Generate token and copy it.'),
+            h('li', {}, 'Paste it below. It stays on this device and is never published.')),
+          h('label', { class: 'field' }, h('span', {}, 'GitHub token'), tokenInput),
+          h('label', { class: 'switch-row' },
+            h('span', {}, 'Remember on this device', h('small', {}, 'Turn off on shared computers: the token is then forgotten when this tab closes.')),
+            remember),
+        ],
+        errLine, btn,
+        token && h('button', { class: 'link-btn', style: 'margin-top:10px', onclick: () => { pubToken.clear(); renderUpload(true); } }, 'Forget the GitHub token on this device'));
+    }
+
+    show(h('div', {}, head,
+      h('div', { class: 'card' },
+        h('div', { class: 'section-title' }, 'File'),
+        h('div', { style: 'font-weight:650;overflow-wrap:anywhere' }, u.fileName),
+        h('div', { class: 'small muted' }, plural(b.questions.length, 'question') + ' · ' + plural(b.topics.length, 'topic')),
+        b.skipped > 0 && h('div', { class: 'small', style: 'color:var(--mid)' }, b.skipped + ' invalid entr' + (b.skipped === 1 ? 'y' : 'ies') + ' will be skipped'),
+        h('button', { class: 'link-btn', style: 'margin-left:-6px', onclick: pickFile }, 'Choose a different file')),
+
+      canPublish() && h('div', { class: 'card' },
+        h('div', { class: 'section-title' }, 'Quiz type'),
+        h('div', { class: 'seg' }, CATEGORIES.map((c) =>
+          h('button', {
+            class: 'seg-btn' + (u.catName === c.name ? ' on' : ''), 'aria-pressed': String(u.catName === c.name),
+            onclick: () => { u.catName = c.name; renderUpload(true); },
+          }, c.icon + ' ' + c.name))),
+        h('label', { class: 'field' }, h('span', {}, 'Bank name'),
+          h('input', { class: 'input', value: u.name, maxlength: 60, oninput: (e) => { u.name = e.target.value; } }))),
+
+      publishCard,
+
+      h('div', { class: 'card' },
+        h('div', { class: 'section-title' }, canPublish() ? 'Or just try it' : 'Practise this file'),
+        h('p', { class: 'small', style: 'margin:0 0 12px' }, 'Opens it on this device only. Nothing is saved to GitHub, and it is gone when the page reloads.'),
+        h('button', { class: 'btn ghost', style: 'width:100%', onclick: () => { openBank(b); showBankHome(); } }, 'Practise here without adding'))
+    ), keepScroll);
   }
 
   // ---------- sync across devices (logic in sync.js, setup in README.md) ----------
