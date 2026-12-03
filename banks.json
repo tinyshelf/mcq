@@ -6,6 +6,10 @@
       "banks": [
         {
           "file": "questions.json"
+        },
+        {
+          "name": "IT MCQ Practice Bank (Set 2)",
+          "file": "banks/it-mcq-practice-bank-set-2.json"
         }
       ]
     },
