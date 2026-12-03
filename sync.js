@@ -39,7 +39,7 @@
   }
 
   // ---------- merging progress from two devices ----------
-  // Progress document: { v, resetAt, stats: {questionKey: {c, w, last, t}}, session, sessionT }
+  // Progress document: { v, resetAt, stats: {questionKey: {c, w, last, t}}, sessions: {bankId: {quiz, t}} }
   const num = (x) => (typeof x === 'number' && isFinite(x) ? x : 0);
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 
@@ -48,26 +48,29 @@
     return {
       resetAt: num(d.resetAt),
       stats: isObj(d.stats) ? d.stats : {},
-      session: isObj(d.session) ? d.session : null,
-      sessionT: num(d.sessionT),
+      sessions: isObj(d.sessions) ? d.sessions : {},
     };
   }
 
-  // Newest answer wins per question; answers older than the latest reset are dropped.
-  // The most recently touched quiz session wins, so finishing or discarding a quiz also syncs.
+  // Per key, the entry with the newest t wins; entries older than the latest reset are dropped.
+  function newest(a, b, resetAt) {
+    const out = {};
+    for (const src of [a, b]) { // a first: it wins ties and keeps its key order
+      for (const [k, e] of Object.entries(src)) {
+        if (!isObj(e) || num(e.t) < resetAt) continue;
+        if (!out[k] || num(e.t) > num(out[k].t)) out[k] = e;
+      }
+    }
+    return out;
+  }
+
+  // Newest answer wins per question. Each question bank keeps its own unfinished quiz, and per bank the
+  // most recently touched one wins, so finishing or discarding a quiz (quiz: null) also syncs.
   function merge(a, b) {
     a = clean(a);
     b = clean(b);
     const resetAt = Math.max(a.resetAt, b.resetAt);
-    const stats = {};
-    for (const src of [a, b]) { // a first: it wins ties and keeps its key order
-      for (const [k, s] of Object.entries(src.stats)) {
-        if (!isObj(s) || num(s.t) < resetAt) continue;
-        if (!stats[k] || num(s.t) > num(stats[k].t)) stats[k] = s;
-      }
-    }
-    const newer = b.sessionT > a.sessionT ? b : a;
-    return { v: 1, resetAt, stats, session: newer.session, sessionT: newer.sessionT };
+    return { v: 2, resetAt, stats: newest(a.stats, b.stats, resetAt), sessions: newest(a.sessions, b.sessions, resetAt) };
   }
 
   // ---------- GitHub gist storage ----------

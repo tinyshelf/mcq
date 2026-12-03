@@ -43,25 +43,45 @@ test('merge keeps progress saved before sync existed (no timestamp) until a rese
   assert.deepEqual(S.merge(legacy, { resetAt: 10, stats: {} }).stats, {});
 });
 
-test('merge takes the most recently touched quiz session, including a finished/discarded one', () => {
-  const open = { session: { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' }, sessionT: 100 };
-  const closedLater = { session: null, sessionT: 200 };
-  const closedEarlier = { session: null, sessionT: 50 };
+test('merge keeps the unfinished quiz of each question bank separately, newest per bank', () => {
+  const quizA = { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' };
+  const quizB = { keys: ['B1#x'], answers: { 'B1#x': 'C' }, pos: 0, label: 'Mistakes' };
+  const local = { sessions: { 'it-1.json': { quiz: quizA, t: 100 }, 'it-2.json': { quiz: null, t: 50 } } };
+  const remote = { sessions: { 'it-2.json': { quiz: quizB, t: 80 }, 'bank.json': { quiz: null, t: 10 } } };
+  assert.deepEqual(S.merge(local, remote).sessions, {
+    'it-1.json': { quiz: quizA, t: 100 },
+    'it-2.json': { quiz: quizB, t: 80 },
+    'bank.json': { quiz: null, t: 10 },
+  });
+});
 
-  const a = S.merge(open, closedLater);
-  assert.equal(a.session, null);
-  assert.equal(a.sessionT, 200);
+test('merge lets a later finish or discard (quiz: null) close that quiz on other devices', () => {
+  const open = { sessions: { 'it-1.json': { quiz: { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' }, t: 100 } } };
+  const closedLater = { sessions: { 'it-1.json': { quiz: null, t: 200 } } };
+  const closedEarlier = { sessions: { 'it-1.json': { quiz: null, t: 50 } } };
+  assert.deepEqual(S.merge(open, closedLater).sessions, { 'it-1.json': { quiz: null, t: 200 } });
+  assert.deepEqual(S.merge(closedEarlier, open).sessions, open.sessions);
+});
 
-  const b = S.merge(closedEarlier, open);
-  assert.deepEqual(b.session, { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' });
-  assert.equal(b.sessionT, 100);
+test('merge drops unfinished quizzes older than the latest reset', () => {
+  const local = { resetAt: 500, sessions: {} };
+  const remote = { sessions: {
+    'it-1.json': { quiz: { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' }, t: 400 },
+    'it-2.json': { quiz: { keys: ['B1#x'], answers: {}, pos: 0, label: 'Quiz' }, t: 600 },
+  } };
+  assert.deepEqual(Object.keys(S.merge(local, remote).sessions), ['it-2.json']);
 });
 
 test('merge treats a malformed remote file as empty', () => {
-  const local = { resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 5 } }, session: null, sessionT: 0 };
-  for (const junk of ['oops', 42, [], { stats: 'x', sessionT: 'y', resetAt: null }]) {
-    assert.deepEqual(S.merge(local, junk), { v: 1, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 5 } }, session: null, sessionT: 0 });
+  const local = { resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 5 } }, sessions: { 'it-1.json': { quiz: null, t: 3 } } };
+  for (const junk of ['oops', 42, [], { stats: 'x', sessions: [1], resetAt: null }, { sessions: { 'it-2.json': 'x' } }]) {
+    assert.deepEqual(S.merge(local, junk), { v: 2, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 5 } }, sessions: { 'it-1.json': { quiz: null, t: 3 } } });
   }
+});
+
+test('merge drops the single shared quiz that earlier versions stored', () => {
+  const old = { v: 1, stats: {}, session: { keys: ['Q1#a'], answers: {}, pos: 0, label: 'Quiz' }, sessionT: 100 };
+  assert.deepEqual(S.merge({ sessions: {} }, old), { v: 2, resetAt: 0, stats: {}, sessions: {} });
 });
 
 // ---------- token encryption ----------
@@ -131,7 +151,7 @@ test('create makes a secret gist that find locates and read returns', async () =
   assert.equal(await c.find(), null);
   gh.gists.other = { id: 'other', public: true, description: 'notes', files: { 'notes.md': { content: 'hi' } } };
 
-  const id = await c.create({ v: 1, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 9 } }, session: null, sessionT: 0 });
+  const id = await c.create({ v: 2, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 9 } }, sessions: {} });
   assert.equal(gh.gists[id].public, false);
   assert.equal(await c.find(), id);
   assert.deepEqual((await c.read(id)).stats, { 'Q1#a': { c: 1, w: 0, last: 'R', t: 9 } });
@@ -140,19 +160,20 @@ test('create makes a secret gist that find locates and read returns', async () =
 test('sync merges both sides and stores the result in the gist', async () => {
   const gh = fakeGitHub('tok');
   const c = S.client('tok', gh.fetch);
-  const id = await c.create({ v: 1, resetAt: 0, stats: { 'Q2#b': { c: 0, w: 1, last: 'W', t: 20 } }, session: null, sessionT: 0 });
-  const local = { v: 1, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 30 } }, session: null, sessionT: 0 };
+  const id = await c.create({ v: 2, resetAt: 0, stats: { 'Q2#b': { c: 0, w: 1, last: 'W', t: 20 } }, sessions: {} });
+  const local = { v: 2, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 30 } }, sessions: { 'it-1.json': { quiz: null, t: 25 } } };
 
   const merged = await c.sync(id, () => local);
   const want = { 'Q1#a': { c: 1, w: 0, last: 'R', t: 30 }, 'Q2#b': { c: 0, w: 1, last: 'W', t: 20 } };
   assert.deepEqual(merged.stats, want);
   assert.deepEqual(gh.content(id).stats, want);
+  assert.deepEqual(gh.content(id).sessions, { 'it-1.json': { quiz: null, t: 25 } });
 });
 
 test('sync reads local progress after the download, so answers given meanwhile are kept', async () => {
   const gh = fakeGitHub('tok');
   const c = S.client('tok', gh.fetch);
-  const id = await c.create({ v: 1, resetAt: 0, stats: {}, session: null, sessionT: 0 });
+  const id = await c.create({ v: 2, resetAt: 0, stats: {}, sessions: {} });
   let local = { stats: {} };
   const slow = async (url, opts) => { const r = await gh.fetch(url, opts); local = { stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 40 } } }; return r; };
 
@@ -163,17 +184,17 @@ test('sync reads local progress after the download, so answers given meanwhile a
 test('sync does not rewrite the gist when nothing changed', async () => {
   const gh = fakeGitHub('tok');
   const c = S.client('tok', gh.fetch);
-  const doc = { v: 1, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 30 } }, session: null, sessionT: 0 };
+  const doc = { v: 2, resetAt: 0, stats: { 'Q1#a': { c: 1, w: 0, last: 'R', t: 30 } }, sessions: { 'it-1.json': { quiz: null, t: 25 } } };
   const id = await c.create(doc);
   gh.log.length = 0;
 
-  await c.sync(id, () => ({ sessionT: 0, session: null, stats: { 'Q1#a': { t: 30, last: 'R', w: 0, c: 1 } }, resetAt: 0, v: 1 }));
+  await c.sync(id, () => ({ sessions: { 'it-1.json': { t: 25, quiz: null } }, stats: { 'Q1#a': { t: 30, last: 'R', w: 0, c: 1 } }, resetAt: 0, v: 2 }));
   assert.deepEqual(gh.log, ['GET /gists/' + id]);
 });
 
 test('API failures carry a code the page can act on', async () => {
   const gh = fakeGitHub('tok');
-  const id = await S.client('tok', gh.fetch).create({ v: 1, resetAt: 0, stats: {}, session: null, sessionT: 0 });
+  const id = await S.client('tok', gh.fetch).create({ v: 2, resetAt: 0, stats: {}, sessions: {} });
 
   await assert.rejects(S.client('revoked', gh.fetch).sync(id, () => ({})), { code: 'auth' });
   await assert.rejects(S.client('tok', gh.fetch).sync('deleted', () => ({})), { code: 'missing' });

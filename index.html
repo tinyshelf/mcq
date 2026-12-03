@@ -205,11 +205,23 @@
 (() => {
   'use strict';
 
-  // Quiz types on the start screen. To add one, put its questions file next to index.html and set `file`.
+  // Quiz types on the start screen, each with one or more question banks (see README.md).
+  // To add a bank, put its JSON file next to index.html and add a line to `banks`.
+  // `name` is optional: without it the bank shows the "title" from its file.
+  // Keep a bank's `file` unchanged once you use it: its unfinished quiz is saved under that name.
   const CATEGORIES = [
-    { name: 'IT', icon: '💻', file: 'questions.json' },
-    { name: 'Banking', icon: '🏦', file: 'banking.json' },
+    { name: 'IT', icon: '💻', banks: [
+      { file: 'questions.json' },
+    ] },
+    { name: 'Banking', icon: '🏦', banks: [
+      { file: 'banking.json' },
+    ] },
   ];
+  for (const c of CATEGORIES) {
+    c.banks = (c.banks || (c.file ? [{ file: c.file }] : [])).filter((e) => e && e.file);
+    for (const e of c.banks) e.cat = c;
+  }
+  const BANKS = CATEGORIES.flatMap((c) => c.banks); // {file, name, cat, bank once loaded, error if it failed}
   // ?data=other.json opens that file directly, without the start screen.
   const DATA_PARAM = new URLSearchParams(location.search).get('data');
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -234,11 +246,13 @@
     remembered() { try { return !!localStorage.getItem(SECRET_KEY); } catch { return false; } },
   };
 
-  let bank = null;   // loaded question bank
-  let quiz = null;   // current quiz session
+  let cat = null;    // quiz type being browsed
+  let bank = null;   // open question bank
+  let quiz = null;   // its unfinished (or just finished) quiz
   let view = 'loading';
   let reviewFilter = 'wrong';
   let stats = store.get('mcq.stats', {}); // question key -> {c, w, last: 'R' | 'W', t: answered at (ms)}
+  let sessions = store.get('mcq.sessions', {}); // bank id -> {quiz: unfinished quiz or null, t: changed at (ms)}
   let prefs = Object.assign(
     { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true },
     store.get('mcq.prefs', {})
@@ -246,9 +260,10 @@
 
   const savePrefs = () => store.set('mcq.prefs', prefs);
   const saveStats = () => { store.set('mcq.stats', stats); schedulePush(); };
+  // Each bank keeps its own unfinished quiz. Per bank, the newest change (a finish or discard too) wins when devices sync.
   function saveQuiz() {
-    if (quiz && !quiz.finished) store.set('mcq.session', quiz); else store.del('mcq.session');
-    store.set('mcq.sessionT', Date.now()); // newest session (or its removal) wins when devices sync
+    sessions[bank.id] = { quiz: quiz && !quiz.finished ? quiz : null, t: Date.now() };
+    store.set('mcq.sessions', sessions);
     schedulePush();
   }
 
@@ -327,13 +342,17 @@
     return hit ? hit.label : null;
   }
 
-  function makeBank(raw, source) {
+  // id: where the bank's unfinished quiz is saved. name: label from CATEGORIES, if any.
+  function makeBank(raw, source, id = source, name = '') {
     const { questions, skipped } = normalize(raw);
     if (!questions.length) throw new Error('No valid questions found in ' + source + '. Check the JSON format described in README.md.');
     const rank = (d) => { const r = DIFF_ORDER.indexOf(d.toLowerCase()); return r < 0 ? 99 : r; };
     const meta = Array.isArray(raw) ? {} : raw;
+    const title = str(meta.title) || 'MCQ Practice';
     return {
-      title: str(meta.title) || 'MCQ Practice',
+      id,
+      title,
+      label: str(name) || title,
       subtitle: str(meta.syllabus || meta.description || meta.subtitle),
       source,
       questions,
@@ -346,21 +365,22 @@
 
   function openBank(b) {
     bank = b;
-    document.title = b.title;
+    document.title = b.label;
     quiz = loadSavedQuiz();
   }
 
-  async function fetchBank(file) {
+  async function fetchBank(file, name) {
     // no-cache: revalidate so a replaced questions file shows up right away
     const res = await fetch(file, { cache: 'no-cache' });
     if (!res.ok) throw new Error('HTTP ' + res.status + ' while loading "' + file + '"');
-    return makeBank(await res.json(), file);
+    return makeBank(await res.json(), file, file, name);
   }
 
   async function load() {
     if (DATA_PARAM) {
       try {
         const b = await fetchBank(DATA_PARAM);
+        adoptOldQuiz([b]);
         await syncReady; // so the first screen already shows the right sync state
         openBank(b);
         renderHome();
@@ -370,9 +390,10 @@
       }
       return;
     }
-    // A file that fails to load shows its error on its own card; the other quiz types still work.
-    await Promise.all(CATEGORIES.filter((c) => c.file).map((c) =>
-      fetchBank(c.file).then((b) => { c.bank = b; }, (err) => { c.error = err; })));
+    // A file that fails to load shows its error on its own card; the other banks still work.
+    await Promise.all(BANKS.map((e) =>
+      fetchBank(e.file, e.name).then((b) => { e.bank = b; }, (err) => { e.error = err; })));
+    adoptOldQuiz(BANKS.map((e) => e.bank).filter(Boolean));
     await syncReady;
     renderPick();
     runSync();
@@ -382,17 +403,55 @@
     const file = fileInput.files && fileInput.files[0];
     fileInput.value = '';
     if (!file) return;
-    file.text().then((t) => { openBank(makeBank(JSON.parse(t), file.name)); enterScreen(HOME); renderHome(); })
+    file.text().then((t) => { openBank(makeBank(JSON.parse(t), file.name, 'upload:' + file.name)); enterScreen(homeLevel()); renderHome(); })
       .catch((err) => renderError(err, file.name));
   });
 
   // ---------- session ----------
   function loadSavedQuiz(b = bank) {
-    const s = store.get('mcq.session', null);
+    const e = sessions[b.id];
+    const s = e && e.quiz;
     if (!s || !Array.isArray(s.keys)) return null;
     const keys = s.keys.filter((k) => b.byKey[k]);
     if (!keys.length) return null;
     return { keys, answers: s.answers || {}, pos: Math.max(0, Math.min(s.pos || 0, keys.length - 1)), label: s.label || 'Quiz' };
+  }
+
+  // Earlier versions kept one unfinished quiz for all banks (mcq.session). Hand it to the bank it came from.
+  function adoptOldQuiz(banks) {
+    const s = store.get('mcq.session', null);
+    const b = s && Array.isArray(s.keys) && banks.find((x) => s.keys.some((k) => x.byKey[k]));
+    if (!b) return;
+    const t = store.get('mcq.sessionT', 0);
+    if (!sessions[b.id] || t > sessions[b.id].t) sessions[b.id] = { quiz: s, t };
+    store.set('mcq.sessions', sessions);
+    store.del('mcq.session');
+    store.del('mcq.sessionT');
+  }
+
+  // Progress in one bank, from the per-question stats (a question in two banks counts in both).
+  function progressOf(b) {
+    let done = 0, right = 0, wrong = 0, mistakes = 0;
+    for (const q of b.questions) {
+      const s = stats[q.key];
+      if (!s) continue;
+      done++;
+      right += s.c || 0;
+      wrong += s.w || 0;
+      if (s.last === 'W') mistakes++;
+    }
+    return { done, total: b.questions.length, right, wrong, mistakes };
+  }
+
+  // The most recently touched unfinished quiz among these bank entries.
+  function latestQuiz(entries) {
+    let best = null;
+    for (const e of entries) {
+      const q = e.bank && loadSavedQuiz(e.bank);
+      const t = q ? sessions[e.bank.id].t : 0;
+      if (q && (!best || t > best.t)) best = { entry: e, quiz: q, t };
+    }
+    return best;
   }
 
   function matches(q, ignore) {
@@ -466,24 +525,53 @@
     renderResults();
   }
 
-  // Phone back button steps back one screen (quiz -> menu -> quiz types) instead of leaving the site.
-  const HOME = DATA_PARAM ? 0 : 1; // history depth of the menu; depth 0 is the quiz-type screen
+  // Phone back button steps back one screen (quiz -> menu -> question banks -> quiz types) instead of leaving the site.
+  // History depth: 0 quiz types, 1 question banks (only for a type with 2+ banks), then the bank's menu, then the quiz.
+  const multiBank = (c) => !!c && c.banks.length > 1;
+  const homeLevel = () => (DATA_PARAM ? 0 : multiBank(cat) ? 2 : 1);
   let depth = 0;
   if (history.state && history.state.mcq) history.replaceState(null, ''); // reloaded part-way: start from the top
-  function enterScreen(level = HOME + 1) { while (depth < level) history.pushState({ mcq: ++depth }, ''); }
-  function goHome() { if (depth > HOME) history.go(HOME - depth); else renderHome(); }
-  function goPick() { if (depth) history.go(-depth); else renderPick(); }
+  function enterScreen(level = homeLevel() + 1) { while (depth < level) history.pushState({ mcq: ++depth }, ''); }
+  function goBack(level, render) { if (depth > level) history.go(level - depth); else render(); }
+  const goHome = () => goBack(homeLevel(), renderHome);
+  const goBanks = () => goBack(1, renderBanks);
+  const goPick = () => goBack(0, renderPick);
   window.addEventListener('popstate', (e) => {
     depth = (e.state && e.state.mcq) || 0;
-    if (depth < HOME) renderPick(); else if (bank) renderHome();
+    if (!DATA_PARAM && depth === 0) renderPick();
+    else if (depth < homeLevel()) renderBanks();
+    else if (bank) renderHome();
   });
+
+  function openCat(c) {
+    cat = c;
+    if (multiBank(c)) { enterScreen(1); renderBanks(); } else openEntry(c.banks[0]);
+  }
+
+  function openEntry(e, toQuiz) {
+    cat = e.cat;
+    if (!e.bank) { bank = null; enterScreen(homeLevel()); renderError(e.error, e.file); return; }
+    openBank(e.bank);
+    enterScreen(homeLevel() + (toQuiz ? 1 : 0));
+    if (toQuiz) renderQuiz(); else renderHome();
+  }
+
+  function backLink() {
+    if (DATA_PARAM) return null;
+    return multiBank(cat)
+      ? h('button', { class: 'link-btn back-link', onclick: goBanks }, '‹ ' + cat.name + ' question banks')
+      : h('button', { class: 'link-btn back-link', onclick: goPick }, '‹ Quiz types');
+  }
+
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const progressBar = (done, total) => h('span', { class: 'tbar' }, h('i', { style: 'width:' + pct(done, total) + '%;background:var(--accent)' }));
 
   // ---------- views ----------
   function renderError(err, source) {
     view = 'error';
     const isFile = location.protocol === 'file:';
     show(h('div', {},
-      !DATA_PARAM && h('button', { class: 'link-btn back-link', onclick: goPick }, '‹ Quiz types'),
+      backLink(),
       h('h1', {}, 'Could not load questions'),
       h('p', { class: 'sub' }, 'Tried: ' + source),
       h('pre', { class: 'err' }, String(err && err.message ? err.message : err)),
@@ -497,43 +585,76 @@
     ));
   }
 
+  const answeredIn = (q) => q.keys.filter((k) => q.answers[k] != null).length;
+
+  function resumeCard(r, title) {
+    return h('div', { class: 'card resume' },
+      h('div', {},
+        h('div', { style: 'font-weight:650' }, title),
+        h('div', { class: 'small muted' }, answeredIn(r.quiz) + ' of ' + r.quiz.keys.length + ' answered')),
+      h('button', { class: 'btn', onclick: () => openEntry(r.entry, true) }, 'Resume'));
+  }
+
   function renderPick(keepScroll) {
     view = 'pick';
     document.title = 'MCQ Practice';
-    // An unfinished quiz can be resumed straight from here.
-    const saved = store.get('mcq.session', null);
-    const rc = saved && Array.isArray(saved.keys) && CATEGORIES.find((c) => c.bank && saved.keys.some((k) => c.bank.byKey[k]));
-    const rq = rc && loadSavedQuiz(rc.bank);
-    const open = (c, toQuiz) => {
-      if (!c.bank) { enterScreen(HOME); renderError(c.error, c.file); return; }
-      openBank(c.bank);
-      enterScreen(toQuiz ? HOME + 1 : HOME);
-      if (toQuiz) renderQuiz(); else renderHome();
-    };
+    // The most recent unfinished quiz can be resumed straight from here.
+    const r = latestQuiz(BANKS);
 
     show(h('div', {},
       h('h1', {}, 'MCQ Practice'),
       h('p', { class: 'sub' }, 'Choose a quiz type'),
 
-      rq && h('div', { class: 'card resume' },
-        h('div', {},
-          h('div', { style: 'font-weight:650' }, 'Continue: ' + rc.name + ' · ' + rq.label),
-          h('div', { class: 'small muted' }, rq.keys.filter((k) => rq.answers[k] != null).length + ' of ' + rq.keys.length + ' answered')),
-        h('button', { class: 'btn', onclick: () => open(rc, true) }, 'Resume')),
+      r && resumeCard(r, 'Continue: ' + r.entry.cat.name + ' · ' + (multiBank(r.entry.cat) ? r.entry.bank.label + ' · ' : '') + r.quiz.label),
 
       h('div', { class: 'cats' }, CATEGORIES.map((c) => {
-        const b = c.bank;
-        const done = b ? b.questions.filter((q) => stats[q.key]).length : 0;
-        return h('button', { class: 'cat', disabled: !c.file, onclick: () => open(c) },
+        const loaded = c.banks.filter((e) => e.bank).map((e) => e.bank);
+        const failed = c.banks.length - loaded.length;
+        let done = 0, total = 0;
+        for (const b of loaded) { const p = progressOf(b); done += p.done; total += p.total; }
+        const topics = loaded.length === 1 ? ' · ' + plural(loaded[0].topics.length, 'topic') : '';
+        return h('button', { class: 'cat', disabled: !c.banks.length, onclick: () => openCat(c) },
           h('span', { class: 'cat-icon', 'aria-hidden': 'true' }, c.icon),
           h('span', { class: 'cat-name' }, c.name),
-          !c.file ? h('span', { class: 'tag plain' }, 'Coming soon')
-            : !b ? h('span', { class: 'small', style: 'color:var(--bad)' }, 'Could not load · tap for details')
+          !c.banks.length ? h('span', { class: 'tag plain' }, 'Coming soon')
+            : !loaded.length && !multiBank(c) ? h('span', { class: 'small', style: 'color:var(--bad)' }, 'Could not load · tap for details')
             : [
-              h('span', { class: 'small muted' }, b.questions.length + ' questions · ' + b.topics.length + ' topic' + (b.topics.length > 1 ? 's' : '')),
-              h('span', { class: 'tbar' }, h('i', { style: 'width:' + pct(done, b.questions.length) + '%;background:var(--accent)' })),
-              h('span', { class: 'small muted' }, done + ' / ' + b.questions.length + ' completed'),
+              h('span', { class: 'small muted' }, (multiBank(c) ? plural(c.banks.length, 'question bank') + ' · ' : '') + plural(total, 'question') + topics),
+              progressBar(done, total),
+              h('span', { class: 'small muted' }, done + ' / ' + total + ' completed'),
+              failed > 0 && h('span', { class: 'small', style: 'color:var(--bad)' }, failed + ' could not load'),
             ]);
+      }))
+    ), keepScroll);
+  }
+
+  // A quiz type's question banks, each with its own progress. Tap one to switch to it.
+  function renderBanks(keepScroll) {
+    if (!cat) return renderPick(keepScroll);
+    view = 'banks';
+    document.title = cat.name + ' · MCQ Practice';
+
+    show(h('div', {},
+      h('button', { class: 'link-btn back-link', onclick: goPick }, '‹ Quiz types'),
+      h('h1', {}, cat.icon + ' ' + cat.name),
+      h('p', { class: 'sub' }, 'Choose a question bank · ' + plural(cat.banks.length, 'bank')),
+
+      h('div', { class: 'cats' }, cat.banks.map((e) => {
+        const b = e.bank;
+        if (!b) {
+          return h('button', { class: 'cat', onclick: () => openEntry(e) },
+            h('span', { class: 'cat-name' }, e.name || e.file),
+            h('span', { class: 'small', style: 'color:var(--bad)' }, 'Could not load · tap for details'));
+        }
+        const p = progressOf(b);
+        const q = loadSavedQuiz(b);
+        const answers = p.right + p.wrong;
+        return h('button', { class: 'cat', onclick: () => openEntry(e) },
+          h('span', { class: 'cat-name' }, b.label),
+          h('span', { class: 'small muted' }, plural(p.total, 'question') + ' · ' + plural(b.topics.length, 'topic')),
+          progressBar(p.done, p.total),
+          h('span', { class: 'small muted' }, p.done + ' / ' + p.total + ' completed' + (answers ? ' · ' + pct(p.right, answers) + '% accuracy' : '')),
+          q && h('span', { class: 'tag' }, 'Quiz in progress · ' + answeredIn(q) + ' of ' + q.keys.length));
       }))
     ), keepScroll);
   }
@@ -543,10 +664,7 @@
     const qs = bank.questions;
     const pool = qs.filter((q) => matches(q));
     const take = prefs.count ? Math.min(prefs.count, pool.length) : pool.length;
-    const attempted = qs.filter((q) => stats[q.key]);
-    const right = attempted.reduce((a, q) => a + stats[q.key].c, 0);
-    const wrongTotal = attempted.reduce((a, q) => a + stats[q.key].w, 0);
-    const mistakes = qs.filter((q) => stats[q.key] && stats[q.key].last === 'W').length;
+    const { done: attempted, right, wrong: wrongTotal, mistakes } = progressOf(bank);
 
     const basePool = qs.filter((q) => matches(q, 'pool'));
     const poolCounts = {
@@ -570,8 +688,8 @@
     })();
 
     show(h('div', {},
-      !DATA_PARAM && h('button', { class: 'link-btn back-link', onclick: goPick }, '‹ Quiz types'),
-      h('h1', {}, bank.title),
+      backLink(),
+      h('h1', {}, bank.label),
       h('p', { class: 'sub' },
         bank.subtitle ? bank.subtitle + ' · ' : '',
         qs.length + ' questions · ' + bank.topics.length + ' topic' + (bank.topics.length > 1 ? 's' : ''),
@@ -588,7 +706,7 @@
         h('div', { class: 'section-title' }, 'Your progress',
           canSync && h('button', { class: 'link-btn', id: 'sync-status', onclick: () => { enterScreen(); renderSync(); } }, syncLabel())),
         h('div', { class: 'stats' },
-          h('div', { class: 'stat' }, h('b', {}, attempted.length + ' / ' + qs.length), h('span', {}, 'Attempted')),
+          h('div', { class: 'stat' }, h('b', {}, attempted + ' / ' + qs.length), h('span', {}, 'Attempted')),
           h('div', { class: 'stat' }, h('b', {}, right + wrongTotal ? pct(right, right + wrongTotal) + '%' : '–'), h('span', {}, 'Accuracy')),
           h('div', { class: 'stat' }, h('b', { style: mistakes ? 'color:var(--bad)' : '' }, mistakes), h('span', {}, 'To revisit')))),
 
@@ -640,9 +758,9 @@
         h('button', {
           class: 'link-btn', style: 'color:var(--bad)',
           onclick: () => {
-            if (!confirm('Erase all saved progress and mistakes on ' + (sync.conf ? 'every synced device?' : 'this device?'))) return;
-            store.set('mcq.resetAt', Date.now()); // other devices drop answers older than this when they sync
-            stats = {}; saveStats(); quiz = null; saveQuiz(); renderHome(true);
+            if (!confirm('Erase all saved progress, mistakes and unfinished quizzes in every question bank, on ' + (sync.conf ? 'every synced device?' : 'this device?'))) return;
+            store.set('mcq.resetAt', Date.now()); // other devices drop answers and quizzes older than this when they sync
+            stats = {}; sessions = {}; quiz = null; store.set('mcq.sessions', sessions); saveStats(); renderHome(true);
           },
         }, 'Reset progress')),
 
@@ -824,25 +942,25 @@
   }
 
   function localDoc() {
-    return { v: 1, resetAt: store.get('mcq.resetAt', 0), stats, session: store.get('mcq.session', null), sessionT: store.get('mcq.sessionT', 0) };
+    return { v: 2, resetAt: store.get('mcq.resetAt', 0), stats, sessions };
   }
 
   function applyDoc(doc) {
     const d = MCQSync.merge(localDoc(), doc); // keeps anything answered while the upload was in flight
-    const sessionChanged = d.sessionT !== store.get('mcq.sessionT', 0);
-    const changed = sessionChanged || JSON.stringify(d.stats) !== JSON.stringify(stats);
+    const before = bank && JSON.stringify(sessions[bank.id] || null);
+    const changed = JSON.stringify(d.stats) !== JSON.stringify(stats) || JSON.stringify(d.sessions) !== JSON.stringify(sessions);
     stats = d.stats;
+    sessions = d.sessions;
     store.set('mcq.stats', stats);
+    store.set('mcq.sessions', sessions);
     store.set('mcq.resetAt', d.resetAt);
-    if (sessionChanged) {
-      if (d.session) store.set('mcq.session', d.session); else store.del('mcq.session');
-      store.set('mcq.sessionT', d.sessionT);
-      if (bank) quiz = loadSavedQuiz();
-    }
+    const quizChanged = !!bank && JSON.stringify(sessions[bank.id] || null) !== before; // the open bank's quiz
+    if (quizChanged) quiz = loadSavedQuiz();
     if (!changed) return;
     if (view === 'pick') renderPick(true);
+    else if (view === 'banks') renderBanks(true);
     else if (view === 'home') renderHome(true);
-    else if (sessionChanged && (view === 'quiz' || view === 'results')) renderHome(); // continued or finished on another device
+    else if (quizChanged && (view === 'quiz' || view === 'results')) renderHome(); // continued or finished on another device
   }
 
   async function runSync() {

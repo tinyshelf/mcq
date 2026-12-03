@@ -7,28 +7,29 @@ A static quiz site that works on phones and desktops. It has no build step and n
 | File | What it is |
 |---|---|
 | `index.html` | The app: layout, styles and logic |
-| `questions.json` | The IT question bank. Replace this file to change the questions. |
-| `banking.json` | The Banking question bank, same format. |
+| `questions.json` | The first IT question bank |
+| `banking.json` | The first Banking question bank, same format |
 | `sync.js` | Optional cross-device sync: encryption, merging and the GitHub gist calls |
 | `sync.json` | Created during sync setup: your GitHub token and the gist id, encrypted with your passphrase |
 | `tests/` | Tests for `sync.js` (`node --test`) |
 
 ## Features
 
-- The start screen lets you choose a quiz type: **IT** (`questions.json`) or **Banking** (`banking.json`). A type with no file set shows "Coming soon", see below. Each card shows how many of its questions you have completed, and an unfinished quiz can be resumed from there.
+- The start screen lets you choose a quiz type: **IT** or **Banking**. Each card shows how many of its questions you have completed, and your most recent unfinished quiz can be resumed from there. A type with no question bank shows "Coming soon".
+- Each quiz type can have **several question banks** (see below). A type with 2 or more banks opens a list of its banks. Each bank shows its own completed count, accuracy, and any unfinished quiz. Tap a bank to switch to it, and use **‹ IT question banks** (or the phone's back button) to switch to another.
 - During a quiz, the bar under the question number shows how many you have completed out of the total (for example `4 / 25 completed`).
 - Tap an option to see right or wrong straight away. A wrong pick turns red, the correct option turns green, and the explanation appears below.
 - Filter by topic and difficulty. Choose 10, 25, 50, 100 or all questions, with an optional shuffle.
 - **Mistakes** mode practises only the questions you got wrong last time. **Unattempted** mode practises only the ones you have never answered.
 - The results screen shows your score, a breakdown by topic (weakest first), a review of wrong and skipped answers, and a **Retry missed** button.
-- Progress and any unfinished quiz are saved in the browser, so you can close the tab and resume later.
-- Optional **sync** shares progress and the unfinished quiz between your phone, laptop and any other device (see below).
+- Progress is saved in the browser, so you can close the tab and resume later. Each question bank keeps its own unfinished quiz, so starting a quiz in one bank never replaces an unfinished quiz in another.
+- Optional **sync** shares progress and the unfinished quizzes between your phone, laptop and any other device (see below).
 - On desktop you can use the keyboard: `A`–`D` or `1`–`4` to answer, `Enter`/`→` for the next question, `←` for the previous one.
 - Dark mode follows your device setting.
 
 ## Changing the questions
 
-Replace `questions.json` with a new file that uses the **same name** and the same format, then redeploy (see below). The site reads the file each time it loads, so the new questions appear right away.
+To change the questions in a bank, replace its file (for example `questions.json`) with a new file that uses the **same name** and the same format, then redeploy (see below). The site reads the file each time it loads, so the new questions appear right away. To add more questions without replacing any, add a new bank instead (see below).
 
 ```json
 {
@@ -56,17 +57,33 @@ Replace `questions.json` with a new file that uses the **same name** and the sam
 - Questions with a missing or invalid answer are skipped, and the home screen shows how many were skipped.
 - Keep the `id` values stable. Saved progress is linked to the id plus the question text.
 
-**Adding the Banking questions (or another quiz type):**
+## Adding question banks
 
-1. Put the questions file next to `index.html`, for example `banking.json`, in the same format as above.
-2. In `index.html`, find `CATEGORIES` near the top of the script and set the file name on the Banking line:
+Each quiz type can hold as many question banks as you like, for example IT Set 1, IT Set 2 and IT Set 3.
+
+1. Put the new questions file next to `index.html`, for example `it-set-2.json`, in the same format as above.
+2. In `index.html`, find `CATEGORIES` near the top of the script and add a line for the file under its quiz type:
    ```js
-   { name: 'Banking', icon: '🏦', file: 'banking.json' },
+   const CATEGORIES = [
+     { name: 'IT', icon: '💻', banks: [
+       { name: 'Set 1', file: 'questions.json' },
+       { name: 'Set 2', file: 'it-set-2.json' },
+     ] },
+     { name: 'Banking', icon: '🏦', banks: [
+       { name: 'Set 1', file: 'banking.json' },
+       { name: 'Set 2', file: 'banking-set-2.json' },
+     ] },
+   ];
    ```
-   To add a new type, add a line of your own with a name, an emoji and a file.
-3. Redeploy. The Banking card stops saying "Coming soon" and opens its own menu, topics and progress.
+   `name` is what the bank is called on the site. Leave it out to use the `title` from the file instead. To add a new quiz type, add a block of your own with a name, an emoji and its banks.
+3. Commit and redeploy. The quiz type now opens a list of its banks, each with its own progress.
 
-Progress for every quiz type is saved and synced together. Only one unfinished quiz is kept at a time, so starting a quiz in one type replaces an unfinished quiz in another.
+Things to know:
+
+- Progress is saved per question, using its `id` plus its text. A question that appears in two banks with the same id and text counts as completed in both.
+- Keep a bank's file name unchanged once you start using it. Its unfinished quiz is saved under that name, so renaming the file loses only that unfinished quiz. Answers and completed counts are kept.
+- A file that is missing or broken shows "Could not load" on its own card. The other banks keep working.
+- **Reset progress** clears progress and unfinished quizzes in every bank.
 
 **Open one file directly:** `https://your-site/?data=banking.json` skips the start screen and opens that file's menu.
 
@@ -106,8 +123,8 @@ Tap **Unlock sync**, type the passphrase, and tap **Unlock**.
 ### How syncing behaves
 
 - The site downloads the latest progress when it opens or when you come back to the tab, and uploads a few seconds after each answer and when you leave the tab.
-- For each question, the most recent answer wins. The most recently touched quiz wins too, so you can start on the phone and continue on the laptop.
-- **Reset progress** clears progress on every synced device.
+- For each question, the most recent answer wins. For each question bank, the most recently touched quiz wins too, so you can start on the phone and continue on the laptop. Quizzes in different banks never replace each other.
+- **Reset progress** clears progress in every bank on every synced device.
 - Without a connection the site keeps working on the device's own copy and catches up on the next sync.
 
 ### If something goes wrong
@@ -151,4 +168,4 @@ Open the site URL, then:
 ## Notes
 
 - Without sync, progress is saved in your browser on each device separately. With sync, see the section above.
-- **Reset progress** on the home screen clears the saved progress on that device, and on every synced device if sync is set up.
+- **Reset progress** on a bank's menu clears the saved progress of every bank on that device, and on every synced device if sync is set up.
