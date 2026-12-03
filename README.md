@@ -75,14 +75,16 @@ The site commits the file to `banks/` and adds it to `banks.json`, both in one c
 
 **The first time on each device**, the site asks for a GitHub token that is allowed to change this repository:
 
-1. Tap **Create the token**. GitHub opens with the name, the `tinyshelf` owner, no expiry and **Contents: Read and write** already filled in.
+1. Tap **Create the token**. GitHub opens with the name, the `tinyshelf` owner, a 180-day expiry and **Contents: Read and write** already filled in.
 2. Under **Repository access**, choose **Only select repositories** and pick **mcq**. GitHub cannot fill this in for you.
 3. Click **Generate token**, copy it, paste it into the site and tap **Add**. If `tinyshelf` requires approval for tokens, approve it in the organization's settings first.
 
 About the token:
 
+- It expires after 180 days (about 6 months). After that, **Add** says GitHub rejected the token: create a new one the same way and paste it.
 - It is kept only on the device where you paste it, and is never published or synced. With **Remember on this device** off, it is forgotten when the tab closes. Use that on shared computers.
-- It can change files in this repository only, and nothing else on your account. Anyone holding it could change the site, so treat it like a password. **Forget the GitHub token on this device** on the upload screen removes it. To cancel it everywhere, delete it at https://github.com/settings/personal-access-tokens.
+- It can change files in this repository only, and nothing else on your account. Anyone holding it could change the site, so treat it like a password. Paste it only on your own devices.
+- Every GitHub Pages site under `tinyshelf.github.io` shares the browser storage where the token is kept, so any of them could read it. That is fine while they are all your own sites, but do not add scripts from other websites (ads, trackers, widgets) to any of them. **Forget the GitHub token on this device** on the upload screen removes it. To cancel it everywhere, delete it at https://github.com/settings/personal-access-tokens.
 - The commits are written as `tinyshelf <tinyshelf@users.noreply.github.com>`, like the rest of this repository, not as your GitHub account. To change this, edit `COMMIT_AS` near the top of the script in `index.html`. The repository and branch the site writes to are set in `SITE_REPO` next to it.
 
 **Just trying a file:** on the same screen, **Practise here without adding** opens the file on that device only. Nothing is saved to GitHub, and it is gone when the page reloads.

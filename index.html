@@ -977,7 +977,7 @@
     name: 'MCQ site: add question banks',
     description: 'Lets the quiz site add question bank files to ' + SITE_REPO.owner + '/' + SITE_REPO.repo,
     target_name: SITE_REPO.owner,
-    expires_in: 'none',
+    expires_in: '180', // days: an expired token is simply rejected, and the page then asks for a new one
     contents: 'write',
   });
 
@@ -1049,7 +1049,7 @@
             h('li', {}, 'This needs a GitHub token that can change this repository, once per device. ',
               h('a', { href: TOKEN_URL, target: '_blank', rel: 'noopener' }, 'Create the token'),
               ': under Repository access choose “Only select repositories” and pick ' + SITE_REPO.repo +
-              '. The rest is filled in (Contents: Read and write). Click Generate token and copy it.'),
+              '. The rest is filled in (Contents: Read and write, expires after 180 days). Click Generate token and copy it.'),
             h('li', {}, 'Paste it below. It stays on this device and is never published.')),
           h('label', { class: 'field' }, h('span', {}, 'GitHub token'), tokenInput),
           h('label', { class: 'switch-row' },
