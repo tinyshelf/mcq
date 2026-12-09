@@ -10,6 +10,10 @@
         {
           "name": "IT MCQ Practice Bank (Set 2)",
           "file": "banks/it-mcq-practice-bank-set-2.json"
+        },
+        {
+          "name": "SBI Systems Promotion - PYQ-based MCQ Bank (IT + Banking)",
+          "file": "banks/it-sbi-systems-promotion-pyq-based-mcq-bank.json"
         }
       ]
     },
