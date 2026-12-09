@@ -5449,7 +5449,7 @@
    },
    "answer": "B",
    "answer_text": "270 days",
-   "explanation": "Encashment of PL at retirement is restricted to 240 days."
+   "explanation": "Accumulation beyond 240 days up to 270 days is allowed. Under the 9th Joint Note (2024), PL encashment at retirement was raised to 255 days."
   },
   {
    "id": "BNK-049",
@@ -6841,7 +6841,7 @@
    },
    "answer": "A",
    "answer_text": "Regional Manager",
-   "explanation": "CPIOs in SBI are officers of AGM rank and above; at RBO level the Regional Manager acts as CPIO."
+   "explanation": "At a Regional Business Office, RTI applications are handled by the 'CPIO & Regional Manager', as seen in SBI RTI replies and CIC orders."
   },
   {
    "id": "SBI-015",
@@ -6896,16 +6896,16 @@
    "topic": "SBI Products, Operations & Financials",
    "subtopic": "[One-liner] Deposits",
    "difficulty": "Easy",
-   "question": "SBI's 'Har Ghar Lakhpati' is a recurring deposit scheme with a minimum tenure of:",
+   "question": "SBI's 'Har Ghar Lakhpati' recurring deposit can be opened for a minimum period of:",
    "options": {
-    "A": "60 months",
-    "B": "6 months",
-    "C": "12 months",
-    "D": "24 months"
+    "A": "5 years",
+    "B": "1 year",
+    "C": "3 years",
+    "D": "2 years"
    },
    "answer": "C",
-   "answer_text": "12 months",
-   "explanation": "Tenure ranges from 12 to 120 months; it helps customers accumulate Rs 1 lakh or multiples."
+   "answer_text": "3 years",
+   "explanation": "As per SBI, the period of deposit is 3 to 10 years and the maturity amount is Rs 1 lakh or its multiples, with pre-calculated instalments. Do not confuse it with SBI's regular RD, which runs 12 to 120 months."
   },
   {
    "id": "SBI-019",
