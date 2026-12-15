@@ -23,6 +23,10 @@
       "banks": [
         {
           "file": "banking.json"
+        },
+        {
+          "name": "Margadarshini PY 2027-28 - MCQ Bank",
+          "file": "banks/banking-margadarshini-py-2027-28-mcq-bank.json"
         }
       ]
     }
