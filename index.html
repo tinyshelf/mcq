@@ -55,6 +55,9 @@
   .seg-btn.on { background: var(--card); color: var(--accent); font-weight: 650; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
   .seg-btn:disabled { opacity: .4; cursor: default; }
   .seg-btn small { display: block; font-size: .72rem; opacity: .75; font-weight: 500; }
+  /* Buttons sized to their labels, so long words like "Unattempted" fit on a phone */
+  .seg.fit .seg-btn { flex: 1 1 auto; padding-inline: 2px; }
+  @media (max-width: 380px) { .seg.fit .seg-btn { font-size: .8rem; } }
 
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip {
@@ -500,6 +503,7 @@
     if (ignore !== 'pool') {
       const s = stats[q.key];
       if (prefs.pool === 'new' && s) return false;
+      if (prefs.pool === 'done' && !s) return false;
       if (prefs.pool === 'wrong' && !(s && s.last === 'W')) return false;
     }
     return true;
@@ -719,6 +723,7 @@
     const poolCounts = {
       all: basePool.length,
       new: basePool.filter((q) => !stats[q.key]).length,
+      done: basePool.filter((q) => stats[q.key]).length,
       wrong: basePool.filter((q) => stats[q.key] && stats[q.key].last === 'W').length,
     };
     const topicCount = {};
@@ -733,7 +738,8 @@
     const label = (() => {
       const on = bank.topics.filter((t) => !prefs.exTopics.includes(t));
       const base = on.length === 1 ? on[0] : on.length === bank.topics.length ? 'All topics' : on.length + ' topics';
-      return prefs.pool === 'wrong' ? 'Mistakes · ' + base : prefs.pool === 'new' ? 'New · ' + base : base;
+      const prefix = { wrong: 'Mistakes · ', new: 'New · ', done: 'Attempted · ' }[prefs.pool] || '';
+      return prefix + base;
     })();
 
     show(h('div', {},
@@ -762,8 +768,8 @@
 
       h('div', { class: 'card' },
         h('div', { class: 'section-title' }, 'Questions'),
-        h('div', { class: 'seg' },
-          [['all', 'All'], ['new', 'Unattempted'], ['wrong', 'Mistakes']].map(([v, t]) =>
+        h('div', { class: 'seg fit' },
+          [['all', 'All'], ['new', 'Unattempted'], ['done', 'Attempted'], ['wrong', 'Mistakes']].map(([v, t]) =>
             h('button', {
               class: 'seg-btn' + (prefs.pool === v ? ' on' : ''), 'aria-pressed': String(prefs.pool === v),
               onclick: () => update(() => { prefs.pool = v; }),
