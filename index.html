@@ -190,6 +190,9 @@
   /* sync */
   .field { display: block; margin-top: 12px; }
   .field > span { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+  .range-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .range-row .field { margin-top: 0; }
+  #range-hint { margin-top: 8px; }
   .input { display: block; width: 100%; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; }
   .input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   textarea.input { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; resize: vertical; overflow-wrap: anywhere; }
@@ -258,7 +261,7 @@
   let stats = store.get('mcq.stats', {}); // question key -> {c, w, last: 'R' | 'W', t: answered at (ms)}
   let sessions = store.get('mcq.sessions', {}); // bank id -> {quiz: unfinished quiz or null, t: changed at (ms)}
   let prefs = Object.assign(
-    { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true },
+    { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true, ranges: {} }, // ranges: bank id -> {from, to}
     store.get('mcq.prefs', {})
   );
 
@@ -306,6 +309,7 @@
       let key = n.key;
       for (let j = 2; seen.has(key); j++) key = n.key + '~' + j;
       n.key = key;
+      n.num = out.length + 1; // question number: its place in the bank, as shown in the quiz
       seen.add(key);
       out.push(n);
     });
@@ -497,7 +501,12 @@
     return best;
   }
 
+  // The question numbers picked for the open bank: {from, to}, each a number, or null for no limit.
+  const rangeOf = () => (bank && prefs.ranges[bank.id]) || { from: null, to: null };
+
   function matches(q, ignore) {
+    const r = rangeOf();
+    if ((r.from != null && q.num < r.from) || (r.to != null && q.num > r.to)) return false;
     if (ignore !== 'topic' && prefs.exTopics.includes(q.topic)) return false;
     if (ignore !== 'diff' && q.difficulty && prefs.exDiffs.includes(q.difficulty)) return false;
     if (ignore !== 'pool') {
@@ -715,32 +724,29 @@
   function renderHome(keepScroll) {
     view = 'home';
     const qs = bank.questions;
-    const pool = qs.filter((q) => matches(q));
-    const take = prefs.count ? Math.min(prefs.count, pool.length) : pool.length;
+    const st = homeState();
     const { done: attempted, right, wrong: wrongTotal, mistakes } = progressOf(bank);
-
-    const basePool = qs.filter((q) => matches(q, 'pool'));
-    const poolCounts = {
-      all: basePool.length,
-      new: basePool.filter((q) => !stats[q.key]).length,
-      done: basePool.filter((q) => stats[q.key]).length,
-      wrong: basePool.filter((q) => stats[q.key] && stats[q.key].last === 'W').length,
-    };
-    const topicCount = {};
-    for (const q of qs) if (matches(q, 'topic')) topicCount[q.topic] = (topicCount[q.topic] || 0) + 1;
-    const diffCount = {};
-    for (const q of qs) if (q.difficulty && matches(q, 'diff')) diffCount[q.difficulty] = (diffCount[q.difficulty] || 0) + 1;
+    const r = rangeOf();
+    const [hintText, hintBad] = rangeHint();
 
     const update = (fn) => { fn(); savePrefs(); renderHome(true); };
     const toggleIn = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : arr.concat(v));
+    // Typing a question number updates the counts in place, so the box keeps focus (and the phone keyboard stays open).
+    const numBox = (end, placeholder) => h('input', {
+      class: 'input', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', maxlength: 6,
+      placeholder, value: r[end] ?? '', 'aria-label': (end === 'from' ? 'From' : 'To') + ' question number',
+      oninput: (e) => {
+        const digits = e.target.value.replace(/\D/g, '');
+        if (digits !== e.target.value) e.target.value = digits;
+        const next = Object.assign({ from: null, to: null }, prefs.ranges[bank.id], { [end]: digits ? +digits : null });
+        if (next.from == null && next.to == null) delete prefs.ranges[bank.id]; else prefs.ranges[bank.id] = next;
+        savePrefs();
+        patchHome();
+      },
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    });
 
     const inQuiz = quiz && !quiz.finished;
-    const label = (() => {
-      const on = bank.topics.filter((t) => !prefs.exTopics.includes(t));
-      const base = on.length === 1 ? on[0] : on.length === bank.topics.length ? 'All topics' : on.length + ' topics';
-      const prefix = { wrong: 'Mistakes · ', new: 'New · ', done: 'Attempted · ' }[prefs.pool] || '';
-      return prefix + base;
-    })();
 
     show(h('div', {},
       backLink(),
@@ -773,7 +779,15 @@
             h('button', {
               class: 'seg-btn' + (prefs.pool === v ? ' on' : ''), 'aria-pressed': String(prefs.pool === v),
               onclick: () => update(() => { prefs.pool = v; }),
-            }, t, h('small', {}, poolCounts[v]))))),
+            }, t, h('small', { 'data-count': 'pool:' + v }, st.n['pool:' + v]))))),
+
+      h('div', { class: 'card' },
+        h('div', { class: 'section-title' }, 'Question numbers',
+          h('button', { class: 'link-btn', id: 'range-clear', hidden: r.from == null && r.to == null, onclick: () => update(() => { delete prefs.ranges[bank.id]; }) }, 'Clear')),
+        h('div', { class: 'range-row' },
+          h('label', { class: 'field' }, h('span', {}, 'From'), numBox('from', '1')),
+          h('label', { class: 'field' }, h('span', {}, 'To'), numBox('to', String(qs.length)))),
+        h('div', { id: 'range-hint', class: 'small' + (hintBad ? '' : ' muted'), style: hintBad ? 'color:var(--bad)' : '' }, hintText)),
 
       h('div', { class: 'card' },
         h('div', { class: 'section-title' }, 'Topics',
@@ -784,7 +798,7 @@
           bank.topics.map((t) => {
             const on = !prefs.exTopics.includes(t);
             return h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => update(() => { prefs.exTopics = toggleIn(prefs.exTopics, t); }) },
-              t, h('span', { class: 'chip-n' }, topicCount[t] || 0));
+              t, h('span', { class: 'chip-n', 'data-count': 'topic:' + t }, st.n['topic:' + t] || 0));
           }))),
 
       bank.diffs.length > 0 && h('div', { class: 'card' },
@@ -793,7 +807,7 @@
           bank.diffs.map((d) => {
             const on = !prefs.exDiffs.includes(d);
             return h('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => update(() => { prefs.exDiffs = toggleIn(prefs.exDiffs, d); }) },
-              d, h('span', { class: 'chip-n' }, diffCount[d] || 0));
+              d, h('span', { class: 'chip-n', 'data-count': 'diff:' + d }, st.n['diff:' + d] || 0));
           }))),
 
       h('div', { class: 'card' },
@@ -822,13 +836,71 @@
 
       h('div', { class: 'bar-fixed' }, h('div', { class: 'bar-inner' },
         h('button', {
-          class: 'btn', disabled: take === 0,
+          class: 'btn', id: 'start-btn', disabled: st.take === 0,
           onclick: () => {
-            const list = (prefs.shuffle ? shuffle(pool.slice()) : pool).slice(0, take);
-            startQuiz(list, label);
+            const now = homeState();
+            if (!now.take) return;
+            const list = (prefs.shuffle ? shuffle(now.pool.slice()) : now.pool).slice(0, now.take);
+            startQuiz(list, quizLabel());
           },
-        }, take ? 'Start · ' + take + ' question' + (take > 1 ? 's' : '') : 'No questions match')))
+        }, startText(st.take))))
     ), keepScroll);
+  }
+
+  // What the bank menu shows for the current filters: the questions a quiz would use, and the count beside each choice.
+  function homeState() {
+    const qs = bank.questions;
+    const pool = qs.filter((q) => matches(q));
+    const take = prefs.count ? Math.min(prefs.count, pool.length) : pool.length;
+    const basePool = qs.filter((q) => matches(q, 'pool'));
+    const n = {
+      'pool:all': basePool.length,
+      'pool:new': basePool.filter((q) => !stats[q.key]).length,
+      'pool:done': basePool.filter((q) => stats[q.key]).length,
+      'pool:wrong': basePool.filter((q) => stats[q.key] && stats[q.key].last === 'W').length,
+    };
+    for (const q of qs) {
+      if (matches(q, 'topic')) n['topic:' + q.topic] = (n['topic:' + q.topic] || 0) + 1;
+      if (q.difficulty && matches(q, 'diff')) n['diff:' + q.difficulty] = (n['diff:' + q.difficulty] || 0) + 1;
+    }
+    return { pool, take, n };
+  }
+
+  const startText = (take) => (take ? 'Start · ' + take + ' question' + (take > 1 ? 's' : '') : 'No questions match');
+
+  // [text, is it a problem] under the question-number boxes.
+  function rangeHint() {
+    const total = bank.questions.length;
+    const r = rangeOf();
+    if (r.from == null && r.to == null) return ['All ' + total + ' questions. Enter numbers to practise only part of the bank.', false];
+    const from = Math.max(1, r.from ?? 1), to = Math.min(total, r.to ?? total);
+    if (from > total) return ['This bank has only ' + total + ' questions.', true];
+    if (from > to) return ['"From" must not be more than "To".', true];
+    return ['Questions ' + from + ' to ' + to + ' · ' + (to - from + 1) + ' of ' + total, false];
+  }
+
+  // Refresh the bank menu's counts, hint and Start button without rebuilding it.
+  function patchHome() {
+    const st = homeState();
+    for (const el of app.querySelectorAll('[data-count]')) el.textContent = st.n[el.dataset.count] || 0;
+    const start = document.getElementById('start-btn');
+    if (start) { start.textContent = startText(st.take); start.disabled = st.take === 0; }
+    const [text, bad] = rangeHint();
+    const hint = document.getElementById('range-hint');
+    if (hint) { hint.textContent = text; hint.className = 'small' + (bad ? '' : ' muted'); hint.style.color = bad ? 'var(--bad)' : ''; }
+    const clear = document.getElementById('range-clear');
+    if (clear) { const r = rangeOf(); clear.hidden = r.from == null && r.to == null; }
+  }
+
+  // The quiz's name, e.g. "Attempted · Q101–200 · All topics".
+  function quizLabel() {
+    const on = bank.topics.filter((t) => !prefs.exTopics.includes(t));
+    const base = on.length === 1 ? on[0] : on.length === bank.topics.length ? 'All topics' : on.length + ' topics';
+    const prefix = { wrong: 'Mistakes · ', new: 'New · ', done: 'Attempted · ' }[prefs.pool] || '';
+    const r = rangeOf();
+    const total = bank.questions.length;
+    const range = r.from == null && r.to == null ? '' : 'Q' + Math.max(1, r.from ?? 1) + '–' + Math.min(total, r.to ?? total) + ' · ';
+    return prefix + range + base;
   }
 
   function renderQuiz(keepScroll) {
@@ -851,6 +923,7 @@
         h('span', { class: 'pcount' }, t.done + ' / ' + n + ' completed')),
 
       h('div', { class: 'meta' },
+        h('span', { class: 'tag plain' }, 'Q.No. ' + q.num),
         h('span', { class: 'tag' }, q.topic),
         q.subtopic && h('span', { class: 'tag plain' }, q.subtopic),
         q.difficulty && h('span', { class: diffClass(q.difficulty) }, q.difficulty),
@@ -952,6 +1025,7 @@
     return h('div', { class: 'card review-item' },
       h('div', { class: 'meta' },
         h('span', { class: 'tag plain' }, '#' + num),
+        h('span', { class: 'tag plain' }, 'Q.No. ' + q.num),
         h('span', { class: 'tag' }, q.topic),
         q.difficulty && h('span', { class: diffClass(q.difficulty) }, q.difficulty),
         h('span', { class: 'tag plain' }, q.id)),

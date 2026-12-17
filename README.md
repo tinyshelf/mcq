@@ -24,6 +24,7 @@ A static quiz site that works on phones and desktops. It has no build step and n
 - During a quiz, the bar under the question number shows how many you have completed out of the total (for example `4 / 25 completed`).
 - Tap an option to see right or wrong straight away. A wrong pick turns red, the correct option turns green, and the explanation appears below.
 - Filter by topic and difficulty. Choose 10, 25, 50, 100 or all questions, with an optional shuffle.
+- **Question numbers:** enter a **From** and **To** number to practise only that part of a bank (for example questions 101 to 200). Questions are numbered by their place in the bank's file, and each question shows its number (`Q.No. 175`) during the quiz and in the review. Each bank remembers its own range until you tap **Clear**. The range works together with the other filters.
 - **Mistakes** mode practises only the questions you got wrong last time. **Unattempted** mode practises only the ones you have never answered. **Attempted** mode practises every question you have answered before, right or wrong, which is handy for revision (keep **Shuffle** on to mix them up).
 - The results screen shows your score, a breakdown by topic (weakest first), a review of wrong and skipped answers, and a **Retry missed** button.
 - Progress is saved in the browser, so you can close the tab and resume later. Each question bank keeps its own unfinished quiz, so starting a quiz in one bank never replaces an unfinished quiz in another.
