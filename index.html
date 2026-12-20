@@ -219,10 +219,14 @@
   .rv-info { margin-top: 8px; font-size: .78rem; color: var(--muted); }
   mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
   @media (prefers-color-scheme: dark) { mark { background: rgba(250, 204, 21, .3); } }
-  .rv-pager { flex: 1; min-width: 0; border: 0; padding: 0; background: none; color: var(--text); font: inherit; text-align: center; line-height: 1.25; cursor: pointer; }
-  .rv-pager:disabled { cursor: default; }
-  .rv-pager b { display: block; font-size: .95rem; }
-  .rv-pager span { font-size: .78rem; color: var(--muted); }
+  #rv-list { overflow-anchor: none; } /* rows added above or below never move what you are reading */
+  .rv-earlier { display: block; width: 100%; margin: 10px 0; padding: 12px; border: 1.5px dashed var(--border); border-radius: var(--radius); background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+  .rv-end { padding: 14px 0 4px; text-align: center; font-size: .85rem; color: var(--muted); }
+  .rv-end:empty { padding: 0; height: 1px; }
+  .rv-pos { flex: 1; min-width: 0; border: 0; padding: 0 4px; background: none; color: var(--text); font: inherit; text-align: left; line-height: 1.25; cursor: pointer; }
+  .rv-pos:disabled { cursor: default; }
+  .rv-pos b { display: block; font-size: .95rem; }
+  .rv-pos span { font-size: .78rem; color: var(--muted); }
   .spinner { width: 34px; height: 34px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; margin: 30vh auto 16px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   pre.err { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bad-soft); color: var(--bad); padding: 10px 12px; border-radius: 10px; font-size: .85rem; }
@@ -301,7 +305,7 @@
   let stats = store.get('mcq.stats', {}); // question key -> {c, w, last: 'R' | 'W', t: answered at (ms)}
   let sessions = store.get('mcq.sessions', {}); // bank id -> {quiz: unfinished quiz or null, t: changed at (ms)}
   let prefs = Object.assign(
-    // ranges: bank id -> {from, to}. rvAt: bank id -> first question number on the revise page last seen.
+    // ranges: bank id -> {from, to}. rvAt: bank id -> question number at the top of the revise list when last seen.
     { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true, ranges: {}, rvAt: {}, rvHide: false },
     store.get('mcq.prefs', {})
   );
@@ -1085,26 +1089,31 @@
       q.explanation && h('div', { class: 'fb-expl' }, h('b', {}, 'Explanation: '), q.explanation));
   }
 
-  // ---------- revise: the bank as questions with their answers, a page at a time ----------
-  const RV_PAGE = 20;
+  // ---------- revise: the bank as one scrolling list of questions with their answers ----------
   const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
-  // list: the questions the menu's filters pick. hits: search results from the whole bank. pages: the page shown in each.
+  // list: the questions the menu's filters pick. hits: search results from the whole bank. pos: Q.No. -> place in the shown list.
   let rv = null;
 
+  // The list draws RV_CHUNK questions at a time, adding more as you near the end, so even 1,500 questions open at once.
+  const RV_CHUNK = 40;
+
   function openRevise() {
-    rv = { list: bank.questions.filter((q) => matches(q)), query: '', hits: [], pages: { list: 0, hits: 0 }, open: new Set(), timer: 0 };
-    const at = prefs.rvAt[bank.id]; // carry on where you left off
-    if (at) {
-      const i = rv.list.findIndex((q) => q.num >= at);
-      rv.pages.list = Math.floor((i < 0 ? rv.list.length - 1 : i) / RV_PAGE);
-    }
+    rv = { list: bank.questions.filter((q) => matches(q)), query: '', hits: [], open: new Set(), timer: 0, pos: new Map(), from: 0, to: 0 };
     enterScreen();
-    renderRevise();
+    const at = prefs.rvAt[bank.id]; // carry on where you left off
+    renderRevise(rvIndexOf(at));
+    rvScrollTo(at);
+  }
+
+  // Place in the shown list of question number n, or of the next one after it.
+  function rvIndexOf(n) {
+    const items = rvItems();
+    if (!n || !items.length) return 0;
+    const i = items.findIndex((q) => q.num >= n);
+    return i < 0 ? items.length - 1 : i;
   }
 
   const rvItems = () => (rv.query ? rv.hits : rv.list);
-  const rvPageKey = () => (rv.query ? 'hits' : 'list');
-  const rvPageCount = () => Math.max(1, Math.ceil(rvItems().length / RV_PAGE));
   const rvWords = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
   // What search looks in. Not the topic, so a match always shows up highlighted in the question.
   const hayOf = (q) => q.hay || (q.hay = [q.id, q.question, ...q.options.map((o) => o.text), q.explanation].join('\n').toLowerCase());
@@ -1124,9 +1133,9 @@
     return text.split(re).map((part, i) => (i % 2 ? h('mark', {}, part) : part));
   }
 
-  function renderRevise() {
+  function renderRevise(start) {
     view = 'revise';
-    const clear = h('button', { class: 'rv-clear', 'aria-label': 'Clear search', hidden: !rv.query, onclick: () => { input.value = ''; setQuery(''); input.focus(); } }, '✕');
+    const clear = h('button', { class: 'rv-clear', 'aria-label': 'Clear search', hidden: !rv.query, onclick: () => { input.value = ''; clear.hidden = true; setQuery('', true); } }, '✕');
     const input = h('input', {
       class: 'input', type: 'text', placeholder: 'Search questions and answers', 'aria-label': 'Search questions and answers',
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', value: rv.query,
@@ -1145,82 +1154,157 @@
         h('span', { class: 'rv-count', id: 'rv-count' }),
         h('label', { class: 'switch-row' },
           h('span', {}, 'Hide answers'),
-          h('input', { type: 'checkbox', class: 'switch', checked: prefs.rvHide, onchange: (e) => { prefs.rvHide = e.target.checked; savePrefs(); rv.open.clear(); renderRvList(); } }))),
+          h('input', { type: 'checkbox', class: 'switch', checked: prefs.rvHide, onchange: (e) => { prefs.rvHide = e.target.checked; savePrefs(); rv.open.clear(); rvKeepPlace(); } }))),
       h('div', { id: 'rv-list' }),
-      h('div', { class: 'bar-fixed' }, h('div', { class: 'bar-inner', id: 'rv-bar' }))));
-    renderRvList();
+      h('div', { class: 'bar-fixed' }, h('div', { class: 'bar-inner' },
+        h('button', { class: 'rv-pos', id: 'rv-pos', onclick: rvJump }, h('b'), h('span')),
+        h('button', { class: 'btn ghost narrow', onclick: () => window.scrollTo(0, 0) }, '↑ Top')))));
+    renderRvList(start);
   }
 
-  function setQuery(v) {
+  // back: the ✕ in the search box, which returns to where you were in the list.
+  function setQuery(v, back) {
     clearTimeout(rv.timer);
     const query = v.trim();
     if (query === rv.query) return;
     rv.query = query;
     rv.hits = query ? searchBank(query) : [];
     rv.open.clear();
-    rv.pages.hits = 0;
+    if (back && !query) { renderRvList(rvIndexOf(prefs.rvAt[bank.id])); rvScrollTo(prefs.rvAt[bank.id]); return; }
     renderRvList();
     window.scrollTo(0, 0);
   }
 
-  // The list, count and page buttons (not the search box, so typing keeps its place).
-  function renderRvList() {
+  // Draw the list again from a little above its i-th question (from the top when that is near), grouped under a
+  // heading each time the topic changes. Not the search box, so typing keeps its place.
+  function renderRvList(i = 0) {
     const items = rvItems();
-    const pages = rvPageCount();
-    const key = rvPageKey();
-    const p = (rv.pages[key] = Math.min(Math.max(0, rv.pages[key]), pages - 1));
-    const slice = items.slice(p * RV_PAGE, (p + 1) * RV_PAGE);
-    if (!rv.query && slice.length) { prefs.rvAt[bank.id] = slice[0].num; savePrefs(); }
-
-    const total = rv.query ? items.length + (items.length === 1 ? ' match' : ' matches') : plural(items.length, 'question');
+    rv.pos = new Map(items.map((q, k) => [q.num, k]));
     document.getElementById('rv-count').textContent = rv.query
-      ? total + ' in the whole bank'
-      : slice.length ? 'Q.No. ' + slice[0].num + (slice.length > 1 ? '–' + slice[slice.length - 1].num : '') + ' · ' + total : '';
-
-    const groups = []; // a heading each time the topic changes
-    for (const q of slice) {
-      const g = groups[groups.length - 1];
-      if (g && g.topic === q.topic) g.qs.push(q); else groups.push({ topic: q.topic, qs: [q] });
-    }
-    document.getElementById('rv-list').replaceChildren(...(slice.length
-      ? groups.map((g) => h('div', { class: 'card rv-group' }, h('div', { class: 'section-title' }, g.topic), g.qs.map(rvRow)))
-      : [h('div', { class: 'empty' }, rv.query
+      ? items.length + (items.length === 1 ? ' match' : ' matches') + ' in the whole bank'
+      : plural(items.length, 'question');
+    if (rv.io) rv.io.disconnect();
+    const list = document.getElementById('rv-list');
+    if (!items.length) {
+      list.replaceChildren(h('div', { class: 'empty' }, rv.query
         ? 'No question matches "' + rv.query + '".'
-        : 'No questions match the filters on the menu. Change them there, or search the whole bank above.')]));
-
-    document.getElementById('rv-bar').replaceChildren(
-      h('button', { class: 'btn ghost narrow', disabled: p === 0, 'aria-label': 'Previous page', onclick: () => rvGo(p - 1) }, '‹ Prev'),
-      h('button', { class: 'rv-pager', disabled: pages < 2, onclick: rvJump },
-        h('b', {}, 'Page ' + (p + 1) + ' of ' + pages),
-        h('span', {}, pages > 1 ? 'Tap to jump' : total)),
-      h('button', { class: 'btn narrow', disabled: p >= pages - 1, 'aria-label': 'Next page', onclick: () => rvGo(p + 1) }, 'Next ›'));
+        : 'No questions match the filters on the menu. Change them there, or search the whole bank above.'));
+      rvShowPlace(false);
+      return;
+    }
+    rv.from = rv.to = i < 3 * RV_CHUNK ? 0 : i - 10;
+    rv.earlier = h('button', { class: 'rv-earlier', onclick: rvShowEarlier });
+    rv.body = h('div', {});
+    rv.end = h('div', { class: 'rv-end' });
+    list.replaceChildren(rv.earlier, rv.body, rv.end);
+    rvAppend(i - rv.from + RV_CHUNK);
+    rvShowEarlierLabel();
+    rv.io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) rvMore(); }, { rootMargin: '0px 0px 1500px 0px' });
+    rv.io.observe(rv.end);
+    rvShowPlace(false);
   }
 
-  function rvGo(page) {
-    const key = rvPageKey();
-    if (page < 0 || page >= rvPageCount() || page === rv.pages[key]) return;
-    rv.pages[key] = page;
-    renderRvList();
-    window.scrollTo(0, 0);
+  // Add n more questions at the end.
+  function rvAppend(n) {
+    const items = rvItems();
+    const end = Math.min(items.length, rv.to + n);
+    for (; rv.to < end; rv.to++) {
+      const q = items[rv.to];
+      let card = rv.body.lastElementChild;
+      if (!card || card.dataset.topic !== q.topic) rv.body.append(card = rvCard(q.topic));
+      card.append(rvRow(q));
+    }
+    rv.end.textContent = rv.to < items.length ? '' : 'End of the list · ' + (rv.query ? items.length + (items.length === 1 ? ' match' : ' matches') : plural(items.length, 'question'));
+  }
+  const rvCard = (topic) => h('div', { class: 'card rv-group', 'data-topic': topic }, h('div', { class: 'section-title' }, topic));
+
+  // Keep adding while the end of the list is within about two screens.
+  function rvMore() {
+    while (view === 'revise' && rv.end.isConnected && rv.to < rvItems().length && rv.end.getBoundingClientRect().top < window.innerHeight + 1500) rvAppend(RV_CHUNK);
   }
 
-  // Go to the page holding a question number, and point it out.
+  // Put the questions before the drawn part back above it, a chunk at a time, right where the button is.
+  function rvShowEarlier() {
+    const items = rvItems();
+    const start = Math.max(0, rv.from - RV_CHUNK);
+    for (let k = rv.from - 1; k >= start; k--) {
+      const q = items[k];
+      let card = rv.body.firstElementChild;
+      if (!card || card.dataset.topic !== q.topic) rv.body.prepend(card = rvCard(q.topic));
+      card.firstElementChild.after(rvRow(q));
+    }
+    rv.from = start;
+    rvShowEarlierLabel();
+    rvShowPlace(false);
+  }
+  function rvShowEarlierLabel() {
+    const items = rvItems();
+    rv.earlier.hidden = rv.from === 0;
+    if (rv.from) rv.earlier.textContent = 'Show earlier questions (Q.No. ' + items[Math.max(0, rv.from - RV_CHUNK)].num + '–' + items[rv.from - 1].num + ')';
+  }
+
+  // The question row nearest the top of the screen, or null while the search box is in view.
+  function rvTopRow() {
+    const list = document.getElementById('rv-list');
+    if (!list || list.getBoundingClientRect().top > 40) return null;
+    for (let y = 20; y < 320; y += 40) {
+      const el = document.elementFromPoint(window.innerWidth / 2, y);
+      const row = el && el.closest('.rv-row');
+      if (row) return row;
+    }
+    return undefined; // between two topics: keep what the bar says
+  }
+
+  // Bottom bar: which question you are at. save: remember it for next time (only when you scroll the full list).
+  function rvShowPlace(save) {
+    const bar = document.getElementById('rv-pos');
+    if (!bar || view !== 'revise') return;
+    const items = rvItems();
+    const row = rvTopRow();
+    if (row === undefined) return;
+    const i = row ? rv.pos.get(+row.id.slice(3)) || 0 : rv.from; // at the top: the first question drawn
+    const q = items[i];
+    bar.disabled = !q;
+    bar.children[0].textContent = q ? 'Q.No. ' + q.num : rv.query ? 'No matches' : 'No questions';
+    bar.children[1].textContent = q ? i + 1 + ' of ' + items.length + ' · tap to jump' : '';
+    // Going up to the search box keeps your place, so ✕ on a search brings you back to it.
+    if (save && row && !rv.query && prefs.rvAt[bank.id] !== q.num) { prefs.rvAt[bank.id] = q.num; savePrefs(); }
+  }
+  let rvFrame = 0;
+  window.addEventListener('scroll', () => {
+    if (view === 'revise' && !rvFrame) rvFrame = requestAnimationFrame(() => { rvFrame = 0; rvShowPlace(true); });
+  }, { passive: true });
+
+  // Scroll so question number n (or the next one in the list) is at the top, or in the middle with a brief highlight.
+  function rvScrollTo(n, point) {
+    const items = rvItems();
+    if (!items.length) return;
+    const i = rvIndexOf(n);
+    if (!i && !point) { window.scrollTo(0, 0); return; }
+    if (i < rv.from || i >= rv.to) renderRvList(i);
+    const row = document.getElementById('rv-' + items[i].num);
+    if (!point) { window.scrollTo(0, row.getBoundingClientRect().top + window.scrollY - 12); return; }
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('flash');
+    setTimeout(() => row.classList.remove('flash'), 900);
+  }
+
+  // Draw the list again (Hide answers, or new marks from another device) without losing your place in it.
+  function rvKeepPlace() {
+    const row = rvTopRow();
+    if (!row) { const y = window.scrollY; renderRvList(); window.scrollTo(0, y); return; }
+    const offset = row.getBoundingClientRect().top;
+    renderRvList(rv.pos.get(+row.id.slice(3)) || 0);
+    const again = document.getElementById(row.id);
+    if (again) window.scrollTo(0, again.getBoundingClientRect().top + window.scrollY - offset);
+  }
+
   function rvJump() {
     const items = rvItems();
     if (!items.length) return;
     const first = items[0].num, last = items[items.length - 1].num;
     const n = parseInt(prompt('Go to question number (' + first + '–' + last + '):') || '', 10);
-    if (!n) return;
-    let i = items.findIndex((q) => q.num >= n);
-    if (i < 0) i = items.length - 1;
-    rv.pages[rvPageKey()] = Math.floor(i / RV_PAGE);
-    renderRvList();
-    const row = document.getElementById('rv-' + items[i].num);
-    if (row) {
-      row.scrollIntoView({ block: 'center' });
-      row.classList.add('flash');
-      setTimeout(() => row.classList.remove('flash'), 900);
-    }
+    if (n) rvScrollTo(n, true);
   }
 
   // One question: its answer, or (tapped) every option and the explanation.
@@ -1433,7 +1517,7 @@
     if (view === 'pick') renderPick(true);
     else if (view === 'banks') renderBanks(true);
     else if (view === 'home') renderHome(true);
-    else if (view === 'revise') renderRvList(); // mistake marks may have changed
+    else if (view === 'revise') rvKeepPlace(); // mistake marks may have changed
     else if (quizChanged && (view === 'quiz' || view === 'results')) renderHome(); // continued or finished on another device
   }
 
@@ -1612,14 +1696,7 @@
 
   // ---------- keyboard (desktop) ----------
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (view === 'revise') { // ← → turn pages, unless typing in the search box
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.key === 'ArrowRight') { e.preventDefault(); rvGo(rv.pages[rvPageKey()] + 1); }
-      if (e.key === 'ArrowLeft') { e.preventDefault(); rvGo(rv.pages[rvPageKey()] - 1); }
-      return;
-    }
-    if (view !== 'quiz') return;
+    if (view !== 'quiz' || e.ctrlKey || e.metaKey || e.altKey) return;
     const onButton = e.target instanceof HTMLButtonElement;
     if ((e.key === 'Enter' || e.key === ' ') && onButton) return; // let the focused button handle it
     const q = current();
