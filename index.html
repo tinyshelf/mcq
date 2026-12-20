@@ -183,6 +183,46 @@
   .review-item .opt-label { width: 24px; height: 24px; font-size: .78rem; }
   .yours { flex: none; font-size: .72rem; font-weight: 700; padding-top: 4px; }
   .empty { text-align: center; color: var(--muted); padding: 24px 0; }
+
+  /* Revise: the bank as a list of questions with their answers */
+  .rv-sub { color: var(--muted); font-size: .82rem; font-weight: 500; overflow-wrap: anywhere; }
+  .rv-search { position: relative; }
+  .rv-search .input { padding-left: 38px; padding-right: 40px; }
+  .rv-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .rv-icon svg { display: block; width: 18px; height: 18px; }
+  .rv-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 1rem; cursor: pointer; }
+  .rv-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 2px 4px; }
+  .rv-tools .switch-row { margin: 0; gap: 10px; font-size: .9rem; white-space: nowrap; }
+  .rv-count { font-size: .85rem; color: var(--muted); }
+  .rv-group { padding: 0; overflow: hidden; margin: 10px 0; }
+  .rv-group .section-title { padding: 12px 14px 0; margin: 0 0 4px; }
+  .rv-row { padding: 10px 14px 11px; border-top: 1px solid var(--border); cursor: pointer; transition: background .6s; }
+  .rv-group .section-title + .rv-row { border-top: 0; }
+  .rv-row.missed { box-shadow: inset 3px 0 0 var(--bad); }
+  .rv-row.flash { background: var(--accent-soft); transition: none; }
+  .rv-q { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+  .rv-text { flex: 1; min-width: 0; white-space: pre-wrap; }
+  .rv-num { flex: none; width: 34px; color: var(--muted); font-size: .8rem; font-weight: 650; padding-top: 3px; font-variant-numeric: tabular-nums; }
+  .rv-row.missed .rv-num { color: var(--bad); }
+  .rv-num i { display: block; font-style: normal; font-weight: 800; margin-top: 1px; }
+  .rv-chev { flex: none; width: 8px; height: 8px; margin: 6px 4px 0 6px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+  .rv-row.open .rv-chev { transform: rotate(-135deg); margin-top: 10px; }
+  .rv-ans { display: flex; gap: 6px; margin: 5px 0 0 42px; padding: 4px 9px; border-radius: 9px; background: var(--ok-soft); color: var(--ok); font-size: .92rem; line-height: 1.35; overflow-wrap: anywhere; }
+  .rv-ans b { flex: none; }
+  .rv-ans span { min-width: 0; color: var(--text); white-space: pre-wrap; }
+  .rv-hidden { margin: 5px 0 0 42px; padding: 4px 9px; border-radius: 9px; border: 1.5px dashed var(--border); color: var(--muted); font-size: .88rem; }
+  .rv-more { margin: 10px 0 2px 42px; }
+  .rv-more .opts { gap: 6px; }
+  .rv-more .opt { padding: 7px 10px; font-size: .9rem; box-shadow: none; gap: 8px; cursor: inherit; }
+  .rv-more .opt-label { width: 22px; height: 22px; font-size: .74rem; }
+  .rv-more .fb-expl { font-size: .9rem; margin-top: 10px; }
+  .rv-info { margin-top: 8px; font-size: .78rem; color: var(--muted); }
+  mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
+  @media (prefers-color-scheme: dark) { mark { background: rgba(250, 204, 21, .3); } }
+  .rv-pager { flex: 1; min-width: 0; border: 0; padding: 0; background: none; color: var(--text); font: inherit; text-align: center; line-height: 1.25; cursor: pointer; }
+  .rv-pager:disabled { cursor: default; }
+  .rv-pager b { display: block; font-size: .95rem; }
+  .rv-pager span { font-size: .78rem; color: var(--muted); }
   .spinner { width: 34px; height: 34px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; margin: 30vh auto 16px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   pre.err { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bad-soft); color: var(--bad); padding: 10px 12px; border-radius: 10px; font-size: .85rem; }
@@ -261,7 +301,8 @@
   let stats = store.get('mcq.stats', {}); // question key -> {c, w, last: 'R' | 'W', t: answered at (ms)}
   let sessions = store.get('mcq.sessions', {}); // bank id -> {quiz: unfinished quiz or null, t: changed at (ms)}
   let prefs = Object.assign(
-    { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true, ranges: {} }, // ranges: bank id -> {from, to}
+    // ranges: bank id -> {from, to}. rvAt: bank id -> first question number on the revise page last seen.
+    { exTopics: [], exDiffs: [], pool: 'all', count: 25, shuffle: true, ranges: {}, rvAt: {}, rvHide: false },
     store.get('mcq.prefs', {})
   );
 
@@ -835,6 +876,7 @@
         }, 'Reset progress')),
 
       h('div', { class: 'bar-fixed' }, h('div', { class: 'bar-inner' },
+        h('button', { class: 'btn ghost narrow', onclick: openRevise }, 'Revise'),
         h('button', {
           class: 'btn', id: 'start-btn', disabled: st.take === 0,
           onclick: () => {
@@ -1043,6 +1085,183 @@
       q.explanation && h('div', { class: 'fb-expl' }, h('b', {}, 'Explanation: '), q.explanation));
   }
 
+  // ---------- revise: the bank as questions with their answers, a page at a time ----------
+  const RV_PAGE = 20;
+  const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  // list: the questions the menu's filters pick. hits: search results from the whole bank. pages: the page shown in each.
+  let rv = null;
+
+  function openRevise() {
+    rv = { list: bank.questions.filter((q) => matches(q)), query: '', hits: [], pages: { list: 0, hits: 0 }, open: new Set(), timer: 0 };
+    const at = prefs.rvAt[bank.id]; // carry on where you left off
+    if (at) {
+      const i = rv.list.findIndex((q) => q.num >= at);
+      rv.pages.list = Math.floor((i < 0 ? rv.list.length - 1 : i) / RV_PAGE);
+    }
+    enterScreen();
+    renderRevise();
+  }
+
+  const rvItems = () => (rv.query ? rv.hits : rv.list);
+  const rvPageKey = () => (rv.query ? 'hits' : 'list');
+  const rvPageCount = () => Math.max(1, Math.ceil(rvItems().length / RV_PAGE));
+  const rvWords = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
+  // What search looks in. Not the topic, so a match always shows up highlighted in the question.
+  const hayOf = (q) => q.hay || (q.hay = [q.id, q.question, ...q.options.map((o) => o.text), q.explanation].join('\n').toLowerCase());
+
+  // Every word must appear somewhere in the question, its options or explanation. A bare number also finds that Q.No.
+  function searchBank(query) {
+    const words = rvWords(query);
+    const num = /^\d+$/.test(query) ? +query : 0;
+    return bank.questions.filter((q) => q.num === num || words.every((w) => hayOf(q).includes(w)));
+  }
+
+  // Text with the searched words wrapped in <mark>.
+  function hl(text) {
+    const words = rv.query ? rvWords(rv.query) : [];
+    if (!words.length || !text) return text;
+    const re = new RegExp('(' + words.sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    return text.split(re).map((part, i) => (i % 2 ? h('mark', {}, part) : part));
+  }
+
+  function renderRevise() {
+    view = 'revise';
+    const clear = h('button', { class: 'rv-clear', 'aria-label': 'Clear search', hidden: !rv.query, onclick: () => { input.value = ''; setQuery(''); input.focus(); } }, '✕');
+    const input = h('input', {
+      class: 'input', type: 'text', placeholder: 'Search questions and answers', 'aria-label': 'Search questions and answers',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', value: rv.query,
+      oninput: (e) => { const v = e.target.value; clear.hidden = !v; clearTimeout(rv.timer); rv.timer = setTimeout(() => setQuery(v), 150); },
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    });
+    const icon = h('span', { class: 'rv-icon', 'aria-hidden': 'true' });
+    icon.innerHTML = SEARCH_ICON;
+
+    show(h('div', {},
+      h('div', { class: 'qhead' },
+        h('button', { class: 'icon-btn', 'aria-label': 'Back to menu', onclick: goHome }, '✕'),
+        h('div', { class: 'qcount' }, 'Revise', h('div', { class: 'rv-sub' }, bank.label + ' · ' + quizLabel()))),
+      h('div', { class: 'rv-search' }, icon, input, clear),
+      h('div', { class: 'rv-tools' },
+        h('span', { class: 'rv-count', id: 'rv-count' }),
+        h('label', { class: 'switch-row' },
+          h('span', {}, 'Hide answers'),
+          h('input', { type: 'checkbox', class: 'switch', checked: prefs.rvHide, onchange: (e) => { prefs.rvHide = e.target.checked; savePrefs(); rv.open.clear(); renderRvList(); } }))),
+      h('div', { id: 'rv-list' }),
+      h('div', { class: 'bar-fixed' }, h('div', { class: 'bar-inner', id: 'rv-bar' }))));
+    renderRvList();
+  }
+
+  function setQuery(v) {
+    clearTimeout(rv.timer);
+    const query = v.trim();
+    if (query === rv.query) return;
+    rv.query = query;
+    rv.hits = query ? searchBank(query) : [];
+    rv.open.clear();
+    rv.pages.hits = 0;
+    renderRvList();
+    window.scrollTo(0, 0);
+  }
+
+  // The list, count and page buttons (not the search box, so typing keeps its place).
+  function renderRvList() {
+    const items = rvItems();
+    const pages = rvPageCount();
+    const key = rvPageKey();
+    const p = (rv.pages[key] = Math.min(Math.max(0, rv.pages[key]), pages - 1));
+    const slice = items.slice(p * RV_PAGE, (p + 1) * RV_PAGE);
+    if (!rv.query && slice.length) { prefs.rvAt[bank.id] = slice[0].num; savePrefs(); }
+
+    const total = rv.query ? items.length + (items.length === 1 ? ' match' : ' matches') : plural(items.length, 'question');
+    document.getElementById('rv-count').textContent = rv.query
+      ? total + ' in the whole bank'
+      : slice.length ? 'Q.No. ' + slice[0].num + (slice.length > 1 ? '–' + slice[slice.length - 1].num : '') + ' · ' + total : '';
+
+    const groups = []; // a heading each time the topic changes
+    for (const q of slice) {
+      const g = groups[groups.length - 1];
+      if (g && g.topic === q.topic) g.qs.push(q); else groups.push({ topic: q.topic, qs: [q] });
+    }
+    document.getElementById('rv-list').replaceChildren(...(slice.length
+      ? groups.map((g) => h('div', { class: 'card rv-group' }, h('div', { class: 'section-title' }, g.topic), g.qs.map(rvRow)))
+      : [h('div', { class: 'empty' }, rv.query
+        ? 'No question matches "' + rv.query + '".'
+        : 'No questions match the filters on the menu. Change them there, or search the whole bank above.')]));
+
+    document.getElementById('rv-bar').replaceChildren(
+      h('button', { class: 'btn ghost narrow', disabled: p === 0, 'aria-label': 'Previous page', onclick: () => rvGo(p - 1) }, '‹ Prev'),
+      h('button', { class: 'rv-pager', disabled: pages < 2, onclick: rvJump },
+        h('b', {}, 'Page ' + (p + 1) + ' of ' + pages),
+        h('span', {}, pages > 1 ? 'Tap to jump' : total)),
+      h('button', { class: 'btn narrow', disabled: p >= pages - 1, 'aria-label': 'Next page', onclick: () => rvGo(p + 1) }, 'Next ›'));
+  }
+
+  function rvGo(page) {
+    const key = rvPageKey();
+    if (page < 0 || page >= rvPageCount() || page === rv.pages[key]) return;
+    rv.pages[key] = page;
+    renderRvList();
+    window.scrollTo(0, 0);
+  }
+
+  // Go to the page holding a question number, and point it out.
+  function rvJump() {
+    const items = rvItems();
+    if (!items.length) return;
+    const first = items[0].num, last = items[items.length - 1].num;
+    const n = parseInt(prompt('Go to question number (' + first + '–' + last + '):') || '', 10);
+    if (!n) return;
+    let i = items.findIndex((q) => q.num >= n);
+    if (i < 0) i = items.length - 1;
+    rv.pages[rvPageKey()] = Math.floor(i / RV_PAGE);
+    renderRvList();
+    const row = document.getElementById('rv-' + items[i].num);
+    if (row) {
+      row.scrollIntoView({ block: 'center' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 900);
+    }
+  }
+
+  // One question: its answer, or (tapped) every option and the explanation.
+  function rvRow(q) {
+    // A search result whose match is only in another option, the explanation or the number opens by itself.
+    const shownText = (q.question + '\n' + optText(q, q.answer)).toLowerCase();
+    const auto = !!rv.query && !rvWords(rv.query).some((w) => shownText.includes(w));
+    const open = rv.open.has(q.key) !== auto; // rv.open holds the rows tapped away from how they start
+    const s = stats[q.key];
+    const missed = !!s && s.last === 'W';
+    const toggle = () => {
+      if (rv.open.has(q.key)) rv.open.delete(q.key); else rv.open.add(q.key);
+      row.replaceWith(rvRow(q));
+    };
+    const row = h('div', {
+      class: 'rv-row' + (open ? ' open' : '') + (missed ? ' missed' : ''), id: 'rv-' + q.num,
+      role: 'button', tabindex: '0', 'aria-expanded': String(open),
+      onclick: () => { if (!String(window.getSelection() || '')) toggle(); }, // selecting text does not toggle
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } },
+    },
+      h('div', { class: 'rv-q' },
+        h('span', { class: 'rv-num' }, q.num, missed && h('i', { title: 'Wrong last time' }, '✗')),
+        h('span', { class: 'rv-text' }, hl(q.question)),
+        h('span', { class: 'rv-chev', 'aria-hidden': 'true' })),
+      !open && (prefs.rvHide
+        ? h('div', { class: 'rv-hidden' }, 'Tap to show answer')
+        : h('div', { class: 'rv-ans' }, h('b', {}, '✓ ' + q.answer + '.'), h('span', {}, hl(optText(q, q.answer))))),
+      open && h('div', { class: 'rv-more' },
+        h('div', { class: 'opts' }, q.options.map((o) => {
+          const ok = o.label === q.answer;
+          return h('div', { class: 'opt static ' + (ok ? 'correct' : 'dim') },
+            h('span', { class: 'opt-label' }, o.label),
+            h('span', { class: 'opt-text' }, hl(o.text)),
+            ok && h('span', { class: 'opt-icon' }, '✓'));
+        })),
+        q.explanation && h('div', { class: 'fb-expl' }, h('b', {}, 'Explanation: '), hl(q.explanation)),
+        h('div', { class: 'rv-info' }, hl([q.subtopic, q.difficulty, q.id].filter(Boolean).join(' · ')),
+          s ? ' · answered ' + plural((s.c || 0) + (s.w || 0), 'time') + ', ' + (s.c || 0) + ' right' : '')));
+    return row;
+  }
+
   // ---------- adding a question bank to the site (logic in publish.js) ----------
   // The token that may change this repository stays on this device: localStorage when "remember" is on,
   // otherwise sessionStorage (gone when the tab closes). It is never published.
@@ -1214,6 +1433,7 @@
     if (view === 'pick') renderPick(true);
     else if (view === 'banks') renderBanks(true);
     else if (view === 'home') renderHome(true);
+    else if (view === 'revise') renderRvList(); // mistake marks may have changed
     else if (quizChanged && (view === 'quiz' || view === 'results')) renderHome(); // continued or finished on another device
   }
 
@@ -1392,7 +1612,14 @@
 
   // ---------- keyboard (desktop) ----------
   document.addEventListener('keydown', (e) => {
-    if (view !== 'quiz' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (view === 'revise') { // ← → turn pages, unless typing in the search box
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); rvGo(rv.pages[rvPageKey()] + 1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); rvGo(rv.pages[rvPageKey()] - 1); }
+      return;
+    }
+    if (view !== 'quiz') return;
     const onButton = e.target instanceof HTMLButtonElement;
     if ((e.key === 'Enter' || e.key === ' ') && onButton) return; // let the focused button handle it
     const q = current();
